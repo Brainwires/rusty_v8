@@ -1025,6 +1025,7 @@ impl Isolate {
     crate::V8::assert_initialized();
     let (raw_create_params, create_param_allocations) = params.finalize();
     let has_embedder_cpp_heap = !raw_create_params.cpp_heap.is_null();
+    let first_isolate = crate::snapshot::read_only_heap_guard::before_create();
     let cxx_isolate = match group {
       // Calls the group-less V8 overload, which is itself defined as passing
       // the default group, so this only saves materializing an `IsolateGroup`
@@ -1035,6 +1036,7 @@ impl Isolate {
         v8__Isolate__NewInGroup(group, &raw_create_params)
       },
     };
+    drop(first_isolate);
     let mut isolate = unsafe { Isolate::from_raw_ptr(cxx_isolate) };
     isolate.initialize(create_param_allocations);
     isolate.get_annex_mut().has_embedder_cpp_heap = has_embedder_cpp_heap;
