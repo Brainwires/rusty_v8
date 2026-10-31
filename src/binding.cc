@@ -2553,7 +2553,16 @@ static_assert(V8_EMBEDDER_DATA_TAG_COUNT == 15,
 
 void* v8__Context__GetAlignedPointerFromEmbedderData(
     const v8::Context& self, int index, v8::EmbedderDataTypeTag tag) {
-  return ptr_to_local(&self)->GetAlignedPointerFromEmbedderData(index, tag);
+  // denext: a slot past the context's embedder data reads as unset. V8 15.2's
+  // inline untagged getter read such a slot without a bounds check; the
+  // checked getter V8 15.6 and 15.8 leave aborts the process ("Index too
+  // large") instead.
+  auto context = ptr_to_local(&self);
+  if (index < 0 || static_cast<uint32_t>(index) >=
+                       context->GetNumberOfEmbedderDataFields()) {
+    return nullptr;
+  }
+  return context->GetAlignedPointerFromEmbedderData(index, tag);
 }
 
 void v8__Context__SetAlignedPointerInEmbedderData(v8::Context& self, int index,

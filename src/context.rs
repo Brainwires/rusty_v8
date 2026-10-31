@@ -522,6 +522,9 @@ impl Context {
   /// given index, which must have been set by a previous call to
   /// [`set_aligned_pointer_in_embedder_data`] with the same index.
   ///
+  /// Returns null when the slot was never set, including a slot past the
+  /// context's embedder data.
+  ///
   /// [`set_aligned_pointer_in_embedder_data`]:
   ///     Context::set_aligned_pointer_in_embedder_data
   #[inline(always)]
