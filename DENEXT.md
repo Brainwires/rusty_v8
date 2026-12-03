@@ -3,6 +3,90 @@
 This fork builds rusty_v8 for the Brainwires Deno fork (denext's runtime). It exists to ship V8
 security fixes that upstream rusty_v8 has not released yet. It is not published to crates.io.
 
+## `v156.0.0-denext.7`: V8 15.6.75.97
+
+A patch-level move on `branch-heads/15.6`, at its head on 2026-12-03: the `v8` submodule moves from
+15.6.75.63 (`0c5649e53a`) to 15.6.75.97 (`84f3642b9f`). The merges between them (34, all [M156]):
+
+- `3d65217807` [M156] [compiler] Fix mixed-width FP move cycle resolution (crbug 578667301,
+  585406612).
+- `b1b4519404` [M156] [runtime] Fix TOCTOU with FastKeyAccumulator::may_have_elements_ and GSABs
+  (crbug 567169222, 585407017).
+- `cc9a2672c3` [M156] [regalloc] Check split bounds in LiveRange::SplitAt (crbug 561995888,
+  585801890).
+- `5787048537` [M156] [compiler] Revisit in-place updates in JSCallReducer::Finalize (crbug
+  577323082, 586067214).
+- `46c1404ef1` [M156] [compiler] Forbid JumpThreading across frame transitions (crbug 581561827,
+  587226465).
+- `b18f156b50` [M156] [regexp] Propagate Trace::Flush errors (crbug 573263262, 575704671).
+- `c9afe36f5b` [M156] [regexp] Clear padding after trimming in replace (crbug 576957750, 583015153).
+- `fdbb7b1891` [M156] [runtime] Walk literal NameDictionary properties in enum order (crbug
+  577314726, 585406957).
+- `229a53b537` [M156 Merge] [api] Add v8::Object::TryGetWithNoSideEffects (crbug 574749469).
+- `d68cecd900` [M156] [debug] Invalidate kNotAssigned assumptions on debugger context stores (crbug
+  583479274, 587681789).
+- `020b95fe6d` [M156] [test] Speed up regress-584005343 under --gc-stress (crbug 584005343,
+  585801119).
+- `ceb90d38eb` [M156] [snapshot] Ship --code-cache-source-hash-sha256 by default (crbug 568907349,
+  582260175, 582651043, 587680873).
+- `01a299bf4c` [M156] [compiler] Preserve control inputs on non-cell context operations (crbug
+  585625642, 587680540).
+- `c37ab55c4a` [M156] [sandbox] Bound length in String::ToStdString and ToCString (crbug 579314138,
+  585869521, 587681388).
+- `df4a1dd5f5` [M156] [turbofan] Check FrameState and locals for DeadValue in TryReuseDispatch
+  (crbug 585614985, 588740103).
+- `070a86e8e5` [M156] [compiler] Use TruncateFloat64ToInt64 when input may be minus zero (crbug
+  585624828, 588203626).
+- `5dde7daf0a` [M156] [compiler] Preserve 64-bit GP sources in mixed-width move cycles (crbug
+  585624832, 587681266).
+- `4db782064e` [M156] [regalloc] Handle multi-slot stack aliasing in move optimization (crbug
+  581962456, 587682266).
+- `7b49ecf357` [M156] [turbofan] Avoid hoisting TypeGuard in CommonOperatorRed::ReducePhi (crbug
+  585625640, 587681267).
+- `34e1c83643` [M156] [turboshaft] Check Load rep when folding map loads (crbug 585625644,
+  588196584).
+- `7be38d96f9` [M156] [turbofan] Update max_id before each reducer step in GraphReducer (crbug
+  585624821, 589981130).
+- `2401f5f28b` [M156] [intl] Use ToStdString for Intl.Locale tag to bound UTF-8 length (crbug
+  585869521, 587681388).
+- `474a6307ce` [M156] [builtins] Enforce no-JS execution scopes in InvokeApiFunction (reland) (crbug
+  576333024, 584997097).
+- `7ef85e6153` [M156] [maglev] Keep single-input Phis tagged in phi untagging (crbug 587040688,
+  588740578).
+- `4faa529e55` [M156] [fastapi] Use fp() when comparing against BackupIncumbentScope (crbug
+  587455884, 590347928).
+- `6d5d7dc23a` [M156] [debug] Reject hoisting var/function into modules or lexical bindings (crbug
+  589433702, 590347087).
+- `2a154b5db9` [M156] [compiler] Respect kTaggedPointer in SimplifiedLowering (crbug 585624825,
+  588740156).
+- `1941d806d2` [M156] [turbofan] Add a checkpoint before the comparefn call in inlined sort (crbug
+  585624824, 586790592).
+- `a2c4c5c9dd` [M156] [*lev] Retain enumerator map across VisitForInNext enum cache load (crbug
+  590253989, 590971898).
+- `f869a0911b` [M156] [debug] Add TDZ checks for module bindings in lookup slots (crbug 587035145,
+  590972148).
+- `b1f20fbcab` [M156] [objects] Propagate AddImpl failure in StringWrapperElementsAccessor (crbug
+  586978794, 591216615).
+- `5d8ebf07bf` [M156] [compiler] Guard JSToObject unwrap in fast for..in optimizations (crbug
+  585624823, 590699549).
+- `b4a35d7eec` [M156] [execution] Skip building error messages on termination (crbug 588253942,
+  591215705).
+- `873b104cd0` [M156] [turbofan] Bail out on DeadValue FrameState in spread reduction (crbug
+  589436704, 591216228).
+- `c6795b2de3` [M156] [wasm][streaming] Always defer WasmStreaming::Finish (crbug 590127500,
+  591422046).
+- `32277c89ab` [M156] [regexp] Initialize capture_name_map once (crbug 587212489, 588740435).
+- `ddfc97705d` [M156] [heap] Handle ThinStrings in EvacuateShortcutCandidate (crbug 585624822,
+  590971902).
+
+V8's public headers changed only by additions: `v8::Object::TryGetWithNoSideEffects` (`v8-object.h`),
+a comment on `SideEffectType::kHasNoSideEffect` constructors (`v8-function.h`) and
+`include/v8-version.h`. The bindings don't use the new method, and no class layout changed. The
+read-only heap guard of `denext.3` is unchanged.
+
+V8's `DEPS` did not change, and the `denext/patches/v8` series applies unchanged. The crate is
+`156.0.0+denext.7`.
+
 ## `v156.0.0-denext.6`: V8 15.6.75.63
 
 A patch-level move on `branch-heads/15.6`, at its head on 2026-11-16: the `v8` submodule moves from
