@@ -140,9 +140,11 @@ jobs:
           set -euo pipefail
           mkdir -p tools/win
           # googlesource answers 503 under load; retry, and extract only a complete download.
-          curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 -o "$RUNNER_TEMP/tools-win.tar.gz" \
+          # A relative path: GNU tar reads a "D:\..." archive name as host:path.
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 -o tools-win.tar.gz \
             "https://chromium.googlesource.com/chromium/src/tools/win/+archive/$TOOLS_WIN_REV.tar.gz"
-          tar -xzf "$RUNNER_TEMP/tools-win.tar.gz" -C tools/win
+          tar -xzf tools-win.tar.gz -C tools/win
+          rm tools-win.tar.gz
 
       - name: Free disk space (Linux)
         if: runner.os == 'Linux'
