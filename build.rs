@@ -182,6 +182,26 @@ fn build_binding() {
     );
   }
 
+  // bindgen (clang-sys) also runs a `clang` executable to learn the default
+  // include paths, and takes the first one on PATH unless CLANG_PATH names
+  // one. A different Clang than the libclang mixes two versions' builtin
+  // headers, which V8's libc++ does not survive ("reference to unresolved
+  // using declaration"). Use the clang beside LIBCLANG_PATH. (denext)
+  if env::var_os("CLANG_PATH").is_none()
+    && let Ok(libclang_path) = env::var("LIBCLANG_PATH")
+    && let Some(llvm_dir) = Path::new(&libclang_path).parent()
+  {
+    let exe = if cfg!(windows) { "clang.exe" } else { "clang" };
+    let clang = llvm_dir.join("bin").join(exe);
+    if clang.exists() {
+      println!("clang_path (beside LIBCLANG_PATH) {}", clang.display());
+      unsafe {
+        env::set_var("CLANG_PATH", &clang);
+      }
+    }
+  }
+  println!("cargo:rerun-if-env-changed=CLANG_PATH");
+
   let output = Command::new(python())
     .arg("./tools/get_bindgen_args.py")
     .arg("--gn-out")
