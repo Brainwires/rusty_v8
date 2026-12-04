@@ -136,8 +136,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p tools/win
-          curl -fsSL "https://chromium.googlesource.com/chromium/src/tools/win/+archive/$TOOLS_WIN_REV.tar.gz" |
-            tar -xz -C tools/win
+          # googlesource answers 503 under load; retry, and extract only a complete download.
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 -o "$RUNNER_TEMP/tools-win.tar.gz" \
+            "https://chromium.googlesource.com/chromium/src/tools/win/+archive/$TOOLS_WIN_REV.tar.gz"
+          tar -xzf "$RUNNER_TEMP/tools-win.tar.gz" -C tools/win
 
       - name: Free disk space (Linux)
         if: runner.os == 'Linux'
@@ -188,7 +190,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-23 main" | sudo tee /etc/apt/sources.list.d/llvm-toolchain-jammy-23.list >/dev/null
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/llvm-snapshot.gpg >/dev/null
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor | sudo tee /etc/apt/trusted.gpg.d/llvm-snapshot.gpg >/dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libclang-23-dev clang-23
           echo "LIBCLANG_PATH=/usr/lib/llvm-23/lib" >>"$GITHUB_ENV"
@@ -217,7 +219,7 @@ jobs:
           mkdir -p "$dir" "$dl"
           command -v zstd >/dev/null || brew install zstd
           while read -r file sum; do
-            curl -fsSL -o "$dl/$file" "https://conda.anaconda.org/conda-forge/osx-64/$file"
+            curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 -o "$dl/$file" "https://conda.anaconda.org/conda-forge/osx-64/$file"
             got=$(shasum -a 256 "$dl/$file" | cut -d' ' -f1)
             if [ "$got" != "$sum" ]; then echo "::error::$file checksum mismatch: $got"; exit 1; fi
             unzip -q -o -d "$dl/x" "$dl/$file" 'pkg-*'
@@ -255,7 +257,7 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/llvm"
           mkdir -p "$dir"
-          curl -fsSL -o "$dir/llvm.tar.xz" "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.4/$LLVM_TARBALL"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 -o "$dir/llvm.tar.xz" "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.4/$LLVM_TARBALL"
           # Checks the hash and extracts libclang, clang, clang-cl and the
           # builtin headers (all regular files in this archive).
           python - "$dir/llvm.tar.xz" "$dir" "$LLVM_SHA256" <<'PY'
@@ -298,7 +300,7 @@ jobs:
           dir="$RUNNER_TEMP/sccache"
           if command -v cygpath >/dev/null; then dir=$(cygpath -u "$dir"); fi
           mkdir -p "$dir"
-          curl -fsSL -o "$dir/$name.tar.gz" "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/$name.tar.gz"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 15 -o "$dir/$name.tar.gz" "https://github.com/mozilla/sccache/releases/download/$SCCACHE_VERSION/$name.tar.gz"
           got=$( (sha256sum "$dir/$name.tar.gz" 2>/dev/null || shasum -a 256 "$dir/$name.tar.gz") | cut -d' ' -f1)
           if [ "$got" != "$sum" ]; then echo "::error::sccache checksum mismatch: $got"; exit 1; fi
           tar -xzf "$dir/$name.tar.gz" -C "$dir"
