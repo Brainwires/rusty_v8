@@ -1,9 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: snek <the@snek.dev>
 Date: Wed, 7 Aug 2024 11:29:16 +0200
-Subject: [PATCH 02/11] Add fake LASTCHANGE.committime
+Subject: [PATCH 2/8] Add fake LASTCHANGE.committime
 
-(cherry picked from commit 27c3b5589e8b84f3f5aa8fae23997a5006bf3c27)
 ---
  .gitignore                 | 1 +
  util/LASTCHANGE.committime | 1 +
@@ -11,7 +10,7 @@ Subject: [PATCH 02/11] Add fake LASTCHANGE.committime
  create mode 100644 util/LASTCHANGE.committime
 
 diff --git a/.gitignore b/.gitignore
-index ed38a0dd1..d41618c57 100644
+index 1bcfd82..f236729 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -15,6 +15,7 @@ ciopfs
@@ -19,12 +18,12 @@ index ed38a0dd1..d41618c57 100644
  /win_toolchain.json
  /util/LASTCHANGE*
 +!/util/LASTCHANGE.committime
- /util/MINIBRANCH
  /util/support
  /x64/
+ /linux/debian_*-sysroot/
 diff --git a/util/LASTCHANGE.committime b/util/LASTCHANGE.committime
 new file mode 100644
-index 000000000..800a224f6
+index 0000000..800a224
 --- /dev/null
 +++ b/util/LASTCHANGE.committime
 @@ -0,0 +1 @@

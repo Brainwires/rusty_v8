@@ -26,12 +26,12 @@ constexpr Builtin Builtins::RecordWrite(SaveFPRegsMode fp_mode) {
 }
 
 // static
-constexpr Builtin Builtins::TrustedPointerBarrier(SaveFPRegsMode fp_mode) {
+constexpr Builtin Builtins::IndirectPointerBarrier(SaveFPRegsMode fp_mode) {
   switch (fp_mode) {
     case SaveFPRegsMode::kIgnore:
-      return Builtin::kTrustedPointerBarrierIgnoreFP;
+      return Builtin::kIndirectPointerBarrierIgnoreFP;
     case SaveFPRegsMode::kSave:
-      return Builtin::kTrustedPointerBarrierSaveFP;
+      return Builtin::kIndirectPointerBarrierSaveFP;
   }
   UNREACHABLE();
 }

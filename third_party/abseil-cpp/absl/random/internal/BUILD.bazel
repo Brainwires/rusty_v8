@@ -189,7 +189,6 @@ cc_library(
         "@rules_cc//cc/compiler:msvc-cl": [],
         "@rules_cc//cc/compiler:clang-cl": [],
         "@rules_cc//cc/compiler:emscripten": [],
-        "@platforms//os:wasi": [],
         "//conditions:default": ["-pthread"],
     }) + ABSL_DEFAULT_LINKOPTS,
     deps = [
@@ -431,7 +430,6 @@ cc_library(
     deps = [
         ":platform",
         "//absl/base:config",
-        "//absl/base:core_headers",
         "//absl/numeric:int128",
     ],
 )

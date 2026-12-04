@@ -91,7 +91,7 @@ bool SynchronizationPointSupport::WaitUntilBlocked(
     success = true;
   };
 
-  LocalHeap* local_heap = LocalHeap::TryGetCurrent();
+  LocalHeap* local_heap = LocalHeap::Current();
   if (local_heap && local_heap->IsRunning()) {
     local_heap->ExecuteWhileParked(wait_loop);
   } else {

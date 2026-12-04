@@ -4,9 +4,10 @@
 from __future__ import absolute_import
 import base64
 import json
+import logging
 import os
 
-import requests
+import requests  # pylint: disable=import-error
 from lib.results import result_types
 
 HTML_SUMMARY_MAX = 4096

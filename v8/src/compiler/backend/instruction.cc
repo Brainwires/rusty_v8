@@ -276,7 +276,7 @@ std::ostream& operator<<(std::ostream& os, const InstructionOperand& op) {
         case MachineRepresentation::kProtectedPointer:
           os << "|pp";
           break;
-        case MachineRepresentation::kTrustedPointer:
+        case MachineRepresentation::kIndirectPointer:
           os << "|ip";
           break;
         case MachineRepresentation::kSandboxedPointer:
@@ -1063,7 +1063,7 @@ static MachineRepresentation FilterRepresentation(MachineRepresentation rep) {
       return rep;
     case MachineRepresentation::kNone:
     case MachineRepresentation::kMapWord:
-    case MachineRepresentation::kTrustedPointer:
+    case MachineRepresentation::kIndirectPointer:
     case MachineRepresentation::kFloat16RawBits:
       UNREACHABLE();
   }

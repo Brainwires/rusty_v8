@@ -4,9 +4,6 @@
 
 #include "src/wasm/pgo.h"
 
-#include <array>
-
-#include "src/base/unique-array.h"
 #include "src/wasm/decoder.h"
 #include "src/wasm/wasm-module-builder.h"  // For {ZoneBuffer}.
 
@@ -23,13 +20,13 @@ class ProfileGenerator {
         type_feedback_mutex_guard_(&module->type_feedback.mutex),
         tiering_budget_array_(tiering_budget_array) {}
 
-  base::UniqueArray<uint8_t> GetProfileData() {
+  base::OwnedVector<uint8_t> GetProfileData() {
     ZoneBuffer buffer{&zone_};
 
     SerializeTypeFeedback(buffer);
     SerializeTieringInfo(buffer);
 
-    return base::UniqueCopyOf(buffer);
+    return base::OwnedCopyOf(buffer);
   }
 
  private:
@@ -119,7 +116,7 @@ void DeserializeTypeFeedback(Decoder& decoder, const WasmModule* module) {
     uint32_t feedback_vector_size =
         decoder.consume_u32v("feedback vector size");
     function_feedback.feedback_vector =
-        base::UniqueArray<CallSiteFeedback>::NewForOverwrite(
+        base::OwnedVector<CallSiteFeedback>::NewForOverwrite(
             feedback_vector_size);
     for (CallSiteFeedback& feedback : function_feedback.feedback_vector) {
       int num_cases = decoder.consume_i32v("num cases");
@@ -142,7 +139,7 @@ void DeserializeTypeFeedback(Decoder& decoder, const WasmModule* module) {
     // Deserialize {call_targets}.
     uint32_t num_call_targets = decoder.consume_u32v("num call targets");
     function_feedback.call_targets =
-        base::UniqueArray<uint32_t>::NewForOverwrite(num_call_targets);
+        base::OwnedVector<uint32_t>::NewForOverwrite(num_call_targets);
     for (uint32_t& call_target : function_feedback.call_targets) {
       call_target = decoder.consume_u32v("call target");
     }
@@ -155,7 +152,8 @@ void DeserializeTypeFeedback(Decoder& decoder, const WasmModule* module) {
       FunctionTypeFeedback& old_feedback = feedback_it->second;
       CHECK(old_feedback.feedback_vector.empty() ||
             old_feedback.feedback_vector.size() == feedback_vector_size);
-      CHECK_EQ(old_feedback.call_targets, function_feedback.call_targets);
+      CHECK_EQ(old_feedback.call_targets.as_vector(),
+               function_feedback.call_targets.as_vector());
       std::swap(old_feedback.feedback_vector,
                 function_feedback.feedback_vector);
     }
@@ -203,18 +201,18 @@ void DumpProfileToFile(const WasmModule* module,
   // We use the same hash as for reported scripts, to make it easier to
   // correlate files to wasm modules (see {CreateWasmScript}).
   uint32_t hash = static_cast<uint32_t>(GetWireBytesHash(wire_bytes));
-  std::array<char, 32> filename;
-  base::SNPrintF(filename, "profile-wasm-%08x", hash);
+  base::EmbeddedVector<char, 32> filename;
+  SNPrintF(filename, "profile-wasm-%08x", hash);
 
   ProfileGenerator profile_generator{module, tiering_budget_array};
-  base::UniqueArray<uint8_t> profile_data = profile_generator.GetProfileData();
+  base::OwnedVector<uint8_t> profile_data = profile_generator.GetProfileData();
 
   PrintF(
       "Dumping Wasm PGO data to file '%s' (module size %zu, %u declared "
       "functions, %zu bytes PGO data)\n",
-      filename.data(), wire_bytes.size(), module->num_declared_functions,
+      filename.begin(), wire_bytes.size(), module->num_declared_functions,
       profile_data.size());
-  if (FILE* file = base::OS::FOpen(filename.data(), "wb")) {
+  if (FILE* file = base::OS::FOpen(filename.begin(), "wb")) {
     size_t written = fwrite(profile_data.begin(), 1, profile_data.size(), file);
     CHECK_EQ(profile_data.size(), written);
     base::Fclose(file);
@@ -228,12 +226,12 @@ std::unique_ptr<ProfileInformation> LoadProfileFromFile(
   // We use the same hash as for reported scripts, to make it easier to
   // correlate files to wasm modules (see {CreateWasmScript}).
   uint32_t hash = static_cast<uint32_t>(GetWireBytesHash(wire_bytes));
-  std::array<char, 32> filename;
-  base::SNPrintF(filename, "profile-wasm-%08x", hash);
+  base::EmbeddedVector<char, 32> filename;
+  SNPrintF(filename, "profile-wasm-%08x", hash);
 
-  FILE* file = base::OS::FOpen(filename.data(), "rb");
+  FILE* file = base::OS::FOpen(filename.begin(), "rb");
   if (!file) {
-    PrintF("No Wasm PGO data found: Cannot open file '%s'\n", filename.data());
+    PrintF("No Wasm PGO data found: Cannot open file '%s'\n", filename.begin());
     return {};
   }
 
@@ -241,10 +239,10 @@ std::unique_ptr<ProfileInformation> LoadProfileFromFile(
   size_t size = ftell(file);
   rewind(file);
 
-  PrintF("Loading Wasm PGO data from file '%s' (%zu bytes)\n", filename.data(),
+  PrintF("Loading Wasm PGO data from file '%s' (%zu bytes)\n", filename.begin(),
          size);
-  base::UniqueArray<uint8_t> profile_data =
-      base::UniqueArray<uint8_t>::NewForOverwrite(size);
+  base::OwnedVector<uint8_t> profile_data =
+      base::OwnedVector<uint8_t>::NewForOverwrite(size);
   for (size_t read = 0; read < size;) {
     read += fread(profile_data.begin() + read, 1, size - read, file);
     CHECK(!ferror(file));
@@ -252,7 +250,7 @@ std::unique_ptr<ProfileInformation> LoadProfileFromFile(
 
   base::Fclose(file);
 
-  return RestoreProfileData(module, profile_data.as_span());
+  return RestoreProfileData(module, profile_data.as_vector());
 }
 
 }  // namespace v8::internal::wasm

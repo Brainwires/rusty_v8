@@ -185,7 +185,8 @@ void BytecodeArrayBuilder::Write(BytecodeNode* node) {
 
 void BytecodeArrayBuilder::WriteJump(BytecodeNode* node, BytecodeLabel* label) {
   AttachOrEmitDeferredSourceInfo(node);
-  DCHECK(Bytecodes::IsWithoutExternalSideEffects(node->bytecode()));
+  DCHECK(Bytecodes::IsWithoutExternalSideEffects(node->bytecode()) ||
+         Bytecodes::IsJumpIfToBoolean(node->bytecode()));
   bytecode_array_writer_.WriteJump(node, label);
 }
 
@@ -1761,7 +1762,6 @@ SINGLETON_CONSTANT_ENTRY_TYPES(ENTRY_GETTER)
 BytecodeJumpTable* BytecodeArrayBuilder::AllocateJumpTable(
     int size, int case_value_base) {
   DCHECK_GT(size, 0);
-  DCHECK(!RemainderOfBlockIsDead());
 
   size_t constant_pool_index = constant_array_builder()->InsertJumpTable(size);
 

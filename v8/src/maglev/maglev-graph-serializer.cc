@@ -5,7 +5,6 @@
 #include "src/maglev/maglev-graph-serializer.h"
 
 #include <algorithm>
-#include <array>
 #include <iomanip>
 #include <ostream>
 #include <sstream>
@@ -61,7 +60,7 @@ const char* RepresentationSuperscript(ValueRepresentation repr) {
 std::unique_ptr<char[]> GetMaglevVisualizerLogFileName(
     MaglevCompilationInfo* info, const char* optional_base_dir,
     const char* phase, const char* suffix) {
-  std::array<char, 256> filename = {};
+  base::EmbeddedVector<char, 256> filename(0);
   std::string debug_name = info->function_name();
   const char* file_prefix = info->is_turbolev()
                                 ? v8_flags.trace_turbo_file_prefix.value()
@@ -69,10 +68,10 @@ std::unique_ptr<char[]> GetMaglevVisualizerLogFileName(
   int optimization_id = info->optimization_id();
 
   if (debug_name.length() > 0) {
-    base::SNPrintF(filename, "%s-%s-%i", file_prefix, debug_name.c_str(),
-                   optimization_id);
+    SNPrintF(filename, "%s-%s-%i", file_prefix, debug_name.c_str(),
+             optimization_id);
   } else {
-    base::SNPrintF(filename, "%s-none-%i", file_prefix, optimization_id);
+    SNPrintF(filename, "%s-none-%i", file_prefix, optimization_id);
   }
 
   std::replace(filename.begin(), filename.begin() + filename.size(), '/', '_');
@@ -83,25 +82,25 @@ std::unique_ptr<char[]> GetMaglevVisualizerLogFileName(
   std::replace(filename.begin(), filename.begin() + filename.size(), '>', '}');
 #endif
 
-  std::array<char, 256> base_dir;
+  base::EmbeddedVector<char, 256> base_dir;
   if (optional_base_dir != nullptr) {
-    base::SNPrintF(base_dir, "%s%c", optional_base_dir,
-                   base::OS::DirectorySeparator());
+    SNPrintF(base_dir, "%s%c", optional_base_dir,
+             base::OS::DirectorySeparator());
   } else {
     base_dir[0] = '\0';
   }
 
-  std::array<char, 256> full_filename;
+  base::EmbeddedVector<char, 256> full_filename;
   if (phase == nullptr) {
-    base::SNPrintF(full_filename, "%s%s.%s", base_dir.data(), filename.data(),
-                   suffix);
+    SNPrintF(full_filename, "%s%s.%s", base_dir.begin(), filename.begin(),
+             suffix);
   } else {
-    base::SNPrintF(full_filename, "%s%s-%s.%s", base_dir.data(),
-                   filename.data(), phase, suffix);
+    SNPrintF(full_filename, "%s%s-%s.%s", base_dir.begin(), filename.begin(),
+             phase, suffix);
   }
 
   char* buffer = new char[full_filename.size()];
-  memcpy(buffer, full_filename.data(), full_filename.size());
+  memcpy(buffer, full_filename.begin(), full_filename.size());
   return std::unique_ptr<char[]>(buffer);
 }
 

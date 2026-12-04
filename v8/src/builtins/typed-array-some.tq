@@ -69,7 +69,7 @@ transitioning javascript builtin TypedArrayPrototypeSome(
     const thisArg = arguments[1];
     return SomeAllElements(attachedArrayAndLength, callbackfn, thisArg);
   } label NotTypedArray deferred {
-    ThrowTypeError(MessageTemplate::kNotTypedArray);
+    ThrowTypeError(MessageTemplate::kNotTypedArray, kBuiltinNameSome);
   } label Fail deferred {
     ThrowTypeError(
         MessageTemplate::kTypedArrayValidateErrorOperation, kBuiltinNameSome);

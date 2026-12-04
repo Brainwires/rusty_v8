@@ -4,7 +4,6 @@
 
 #include "src/objects/code.h"
 
-#include <array>
 #include <iomanip>
 
 #include "src/codegen/assembler-inl.h"
@@ -288,11 +287,11 @@ void Disassemble(const char* name, std::ostream& os, Isolate* isolate,
     if (int pool_size = code->constant_pool_size()) {
       DCHECK_EQ(pool_size & kPointerAlignmentMask, 0);
       os << "\nConstant Pool (size = " << pool_size << ")\n";
-      std::array<char, 50> buf;
+      base::Vector<char> buf = base::Vector<char>::New(50);
       intptr_t* ptr = reinterpret_cast<intptr_t*>(code->constant_pool());
       for (int i = 0; i < pool_size; i += kSystemPointerSize, ptr++) {
-        base::SNPrintF(buf, "%4d %08" V8PRIxPTR, i, *ptr);
-        os << static_cast<const void*>(ptr) << "  " << buf.data() << "\n";
+        SNPrintF(buf, "%4d %08" V8PRIxPTR, i, *ptr);
+        os << static_cast<const void*>(ptr) << "  " << buf.begin() << "\n";
       }
     }
   }

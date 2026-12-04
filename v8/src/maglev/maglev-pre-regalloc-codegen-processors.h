@@ -163,12 +163,12 @@ class MaxCallDepthProcessor {
       }
       case DeoptFrame::FrameType::kBuiltinContinuationFrame: {
         // PC + FP + Closure + Params + Context
-        const BuiltinContinuationDeoptFrame& frame =
-            deopt_frame->as_builtin_continuation();
+        const RegisterConfiguration* config = RegisterConfiguration::Default();
         auto info = BuiltinContinuationFrameInfo::Conservative(
-            frame.translation_height(),
-            Builtins::CallInterfaceDescriptorFor(frame.builtin_id()),
-            RegisterConfiguration::Default());
+            deopt_frame->as_builtin_continuation().parameters().length(),
+            Builtins::CallInterfaceDescriptorFor(
+                deopt_frame->as_builtin_continuation().builtin_id()),
+            config);
         return info.frame_size_in_bytes();
       }
     }

@@ -18,7 +18,7 @@ const TSCallDescriptor* CreateAllocateBuiltinDescriptor(Zone* zone,
       Linkage::GetStubCallDescriptor(
           zone, AllocateDescriptor{},
           AllocateDescriptor{}.GetStackParameterCount(),
-          CallDescriptor::kNoFlags, Operator::kNoThrow,
+          CallDescriptor::kCanUseRoots, Operator::kNoThrow,
           isolate != nullptr ? StubCallMode::kCallCodeObject
                              : StubCallMode::kCallBuiltinPointer),
       CanThrow{false}, LazyDeoptOnThrow{false}, zone);
@@ -31,7 +31,7 @@ const TSCallDescriptor* CreateAllocateWasmSharedBuiltinDescriptor(
       Linkage::GetStubCallDescriptor(
           zone, WasmAllocateSharedDescriptor{},
           AllocateDescriptor{}.GetStackParameterCount(),
-          CallDescriptor::kNoFlags, Operator::kNoThrow,
+          CallDescriptor::kCanUseRoots, Operator::kNoThrow,
           StubCallMode::kCallBuiltinPointer),
       CanThrow{false}, LazyDeoptOnThrow{false}, zone);
 }

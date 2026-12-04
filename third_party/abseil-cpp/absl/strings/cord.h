@@ -1120,8 +1120,7 @@ class ABSL_ATTRIBUTE_TRIVIAL_ABI Cord {
   void SetCrcCordState(crc_internal::CrcCordState state);
   const crc_internal::CrcCordState* absl_nullable MaybeGetCrcCordState() const;
 
-  template <typename T>
-  CharIterator FindImpl(CharIterator it, const T& needle) const;
+  CharIterator FindImpl(CharIterator it, absl::string_view needle) const;
 
   void CopyToArrayImpl(char* absl_nonnull dst) const;
 };

@@ -26,13 +26,13 @@ def main():
     input_file = None
     for i, arg in enumerate(rest):
         if arg == '-h' and len(rest) > i + 1:
-            assert header_dir == None  # noqa: E711
+            assert header_dir == None
             header_dir = rest[i + 1]
         elif arg == '-r' and len(rest) > i + 1:
-            assert resource_dir == None  # noqa: E711
+            assert resource_dir == None
             resource_dir = rest[i + 1]
         elif arg.endswith('.mc') or arg.endswith('.man'):
-            assert input_file == None  # noqa: E711
+            assert input_file == None
             input_file = arg
 
     # Copy checked-in outputs to final location.

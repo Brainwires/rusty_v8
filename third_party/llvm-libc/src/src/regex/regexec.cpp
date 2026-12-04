@@ -7,20 +7,16 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Implementation of regexec.
+/// Implementation of regexec (stub).
 ///
 //===----------------------------------------------------------------------===//
 
 #include "src/regex/regexec.h"
 
 #include "hdr/regex_macros.h"
-#include "src/__support/CPP/mutex.h"
-#include "src/__support/CPP/string_view.h"
 #include "src/__support/common.h"
 #include "src/__support/macros/config.h"
-#include "src/__support/macros/null_check.h"
-#include "src/__support/regex/regex_internal.h"
-#include "src/__support/regex/regex_matcher.h"
+#include "src/string/memory_utils/inline_strstr.h"
 
 namespace LIBC_NAMESPACE_DECL {
 
@@ -28,34 +24,31 @@ LLVM_LIBC_FUNCTION(int, regexec,
                    (const regex_t *__restrict preg,
                     const char *__restrict string, size_t nmatch,
                     regmatch_t *__restrict pmatch, int eflags)) {
-  LIBC_CRASH_ON_NULLPTR(preg);
-  LIBC_CRASH_ON_NULLPTR(string);
-
-  // TODO: Submatch extraction (nmatch/pmatch) and REG_STARTEND will be wired
-  // in subsequent patches.
+  // TODO: This is a stub. The following are not yet implemented:
+  //   - Regex metacharacters (., *, +, ?, [], {}, (), |, ^, $).
+  //   - REG_EXTENDED / REG_ICASE / REG_NEWLINE compile flags.
+  //   - REG_NOTBOL / REG_NOTEOL eflags.
+  //   - pmatch[] filling (subexpression offsets).
+  //   - Only literal substring search (strstr) is performed.
   (void)nmatch;
   (void)pmatch;
-  if ((eflags & ~(REG_NOTBOL | REG_NOTEOL)) != 0)
-    return REG_BADPAT;
+  (void)eflags;
 
   // Guard against a null internal pointer (e.g. called after regfree).
-  auto *internal = static_cast<regex::RegexInternal *>(preg->__internal);
-  if (!internal)
+  const char *pattern = static_cast<const char *>(preg->__internal);
+  if (!pattern)
     return REG_NOMATCH;
 
-  // POSIX requires regexec to be thread-safe across concurrent calls sharing a
-  // const regex_t*. Serialise access to internal->pool during lazy derivative
-  // evaluation.
-  cpp::lock_guard guard(internal->lock);
-  switch (regex::match(*internal, cpp::string_view(string), eflags)) {
-  case regex::MatchResult::Match:
+  // An empty pattern always matches.
+  if (*pattern == '\0')
     return 0;
-  case regex::MatchResult::NoMatch:
-    return REG_NOMATCH;
-  case regex::MatchResult::OutOfMemory:
-    return REG_ESPACE;
-  }
-  __builtin_unreachable();
+
+  // Use inline_strstr for literal substring matching.
+  auto comp = [](char l, char r) -> int { return l - r; };
+  if (inline_strstr(string, pattern, comp))
+    return 0;
+
+  return REG_NOMATCH;
 }
 
 } // namespace LIBC_NAMESPACE_DECL

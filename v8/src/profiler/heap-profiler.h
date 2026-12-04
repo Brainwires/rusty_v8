@@ -80,10 +80,8 @@ class HeapProfiler : public HeapObjectAllocationTracker {
   V8_EXPORT_PRIVATE std::string TakeSnapshotToString(
       const v8::HeapProfiler::HeapSnapshotOptions options);
 
-  bool StartSamplingHeapProfiler(
-      uint64_t sample_interval, int stack_depth,
-      v8::HeapProfiler::SamplingFlags,
-      v8::SampleContextExtractor sample_context_extractor = nullptr);
+  bool StartSamplingHeapProfiler(uint64_t sample_interval, int stack_depth,
+                                 v8::HeapProfiler::SamplingFlags);
   void StopSamplingHeapProfiler();
   void SetSamplingHeapProfilerInterval(uint64_t sample_interval);
   std::vector<v8::AllocationProfile::Sample> GetSamplingHeapProfilerSamples();

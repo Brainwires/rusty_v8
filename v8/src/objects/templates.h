@@ -14,7 +14,6 @@
 #include "include/v8-exception.h"
 #include "src/base/bit-field.h"
 #include "src/handles/handles.h"
-#include "src/objects/bit-field-group.h"
 #include "src/objects/contexts.h"
 #include "src/objects/struct.h"
 
@@ -103,8 +102,7 @@ V8_OBJECT class TemplateInfo : public HeapObject {
   using ShouldPromoteToReadOnlyBit = IsCacheableBit::Next<bool, 1>;
   using SerialNumberBits = ShouldPromoteToReadOnlyBit::Next<uint32_t, 29>;
 
-  TaggedMember<Smi> template_info_flags_
-      V8_TQ_TYPE(SmiTagged<TemplateInfoFlags>);
+  TaggedMember<Smi> template_info_flags_;
 } V8_OBJECT_END;
 
 V8_OBJECT class TemplateInfoWithProperties : public TemplateInfo {
@@ -131,8 +129,6 @@ V8_OBJECT class TemplateInfoWithProperties : public TemplateInfo {
 // Contains data members that are rarely set on a FunctionTemplateInfo.
 V8_OBJECT class FunctionTemplateRareData : public Struct {
  public:
-  inline explicit FunctionTemplateRareData(const AllocationWitness& witness);
-
   inline Tagged<UnionOf<Undefined, ObjectTemplateInfo>> prototype_template()
       const;
   inline void set_prototype_template(
@@ -255,39 +251,8 @@ V8_OBJECT class FunctionTemplateInfo : public TemplateInfoWithProperties {
   DECL_RARE_ACCESSORS(c_function_overloads, CFunctionOverloads, FixedArray)
 #undef DECL_RARE_ACCESSORS
 
-  struct Flags : BitFieldGroup<Flags, uint32_t> {
-    using BitFieldGroup::BitFieldGroup;
-
-    using IsObjectTemplateCallHandlerBit = First<bool, 1>;
-    using HasSideEffectsBit = IsObjectTemplateCallHandlerBit::Next<bool, 1>;
-    using UndetectableBit = HasSideEffectsBit::Next<bool, 1>;
-    using NeedsAccessCheckBit = UndetectableBit::Next<bool, 1>;
-    using ReadOnlyPrototypeBit = NeedsAccessCheckBit::Next<bool, 1>;
-    using RemovePrototypeBit = ReadOnlyPrototypeBit::Next<bool, 1>;
-    using AcceptAnyReceiverBit = RemovePrototypeBit::Next<bool, 1>;
-    using PublishedBit = AcceptAnyReceiverBit::Next<bool, 1>;
-    using AllowedReceiverInstanceTypeRangeStartBits =
-        PublishedBit::Next<InstanceType, 12>;
-    using AllowedReceiverInstanceTypeRangeEndBits =
-        AllowedReceiverInstanceTypeRangeStartBits::Next<InstanceType, 12>;
-
-    BIT_FIELD_GROUP_ACCESSORS(is_object_template_call_handler,
-                              IsObjectTemplateCallHandlerBit)
-    BIT_FIELD_GROUP_ACCESSORS(has_side_effects, HasSideEffectsBit)
-    BIT_FIELD_GROUP_ACCESSORS(undetectable, UndetectableBit)
-    BIT_FIELD_GROUP_ACCESSORS(needs_access_check, NeedsAccessCheckBit)
-    BIT_FIELD_GROUP_ACCESSORS(read_only_prototype, ReadOnlyPrototypeBit)
-    BIT_FIELD_GROUP_ACCESSORS(remove_prototype, RemovePrototypeBit)
-    BIT_FIELD_GROUP_ACCESSORS(accept_any_receiver, AcceptAnyReceiverBit)
-    BIT_FIELD_GROUP_ACCESSORS(published, PublishedBit)
-    BIT_FIELD_GROUP_ACCESSORS(allowed_receiver_instance_type_range_start,
-                              AllowedReceiverInstanceTypeRangeStartBits)
-    BIT_FIELD_GROUP_ACCESSORS(allowed_receiver_instance_type_range_end,
-                              AllowedReceiverInstanceTypeRangeEndBits)
-  };
-
-  DECL_PRIMITIVE_ACCESSORS(flag, Flags)
-  DECL_RELAXED_PRIMITIVE_ACCESSORS(flag, Flags)
+  DECL_PRIMITIVE_ACCESSORS(flag, uint32_t)
+  DECL_RELAXED_UINT32_ACCESSORS(flag)
 
   // Begin flag bits ---------------------
 
@@ -368,6 +333,20 @@ V8_OBJECT class FunctionTemplateInfo : public TemplateInfoWithProperties {
   uint32_t GetCFunctionsCount() const;
   CFunctionWithSignature GetCFunction(uint32_t index) const;
 
+  // Bit position in the flag, from least significant bit position.
+  using IsObjectTemplateCallHandlerBit = base::BitField<bool, 0, 1, uint32_t>;
+  using HasSideEffectsBit = IsObjectTemplateCallHandlerBit::Next<bool, 1>;
+  using UndetectableBit = HasSideEffectsBit::Next<bool, 1>;
+  using NeedsAccessCheckBit = UndetectableBit::Next<bool, 1>;
+  using ReadOnlyPrototypeBit = NeedsAccessCheckBit::Next<bool, 1>;
+  using RemovePrototypeBit = ReadOnlyPrototypeBit::Next<bool, 1>;
+  using AcceptAnyReceiverBit = RemovePrototypeBit::Next<bool, 1>;
+  using PublishedBit = AcceptAnyReceiverBit::Next<bool, 1>;
+  using AllowedReceiverInstanceTypeRangeStartBits =
+      PublishedBit::Next<InstanceType, 12>;
+  using AllowedReceiverInstanceTypeRangeEndBits =
+      AllowedReceiverInstanceTypeRangeStartBits::Next<InstanceType, 12>;
+
   // C function pointer that can be called from native code.
   inline Address callback(IsolateForSandbox isolate) const;
   inline void set_callback(IsolateForSandbox isolate, Address value);
@@ -388,8 +367,8 @@ V8_OBJECT class FunctionTemplateInfo : public TemplateInfoWithProperties {
 
  private:
   // For ease of use of the BITFIELD macro.
-  inline Flags relaxed_flag() const;
-  inline void set_relaxed_flag(Flags flags);
+  inline int32_t relaxed_flag() const;
+  inline void set_relaxed_flag(int32_t flags);
 
   // Enforce using SetInstanceType() and SetAllowedReceiverInstanceTypeRange()
   // instead of raw accessors.
@@ -460,12 +439,11 @@ V8_OBJECT class FunctionTemplateInfo : public TemplateInfoWithProperties {
   TaggedMember<UnionOf<String, Undefined>> class_name_;
   TaggedMember<UnionOf<String, Undefined>> interface_name_;
   TaggedMember<UnionOf<FunctionTemplateInfo, Undefined>> signature_;
-  V8_TQ_ACQ_REL TaggedMember<UnionOf<FunctionTemplateRareData, Undefined>>
-      rare_data_;
+  TaggedMember<UnionOf<FunctionTemplateRareData, Undefined>> rare_data_;
   TaggedMember<UnionOf<SharedFunctionInfo, Undefined>> shared_function_info_;
   TaggedMember<Object> cached_property_name_;
-  V8_TQ_ACQ_REL TaggedMember<Object> callback_data_;
-  std::atomic<Flags> flag_;
+  TaggedMember<Object> callback_data_;
+  uint32_t flag_;
   int16_t length_;
   InstanceType instance_type_;
   uint32_t exception_context_;
@@ -502,7 +480,7 @@ V8_OBJECT class ObjectTemplateInfo : public TemplateInfoWithProperties {
   inline void set_data(int value);
 
   TaggedMember<UnionOf<FunctionTemplateInfo, Undefined>> constructor_;
-  TaggedMember<Smi> data_ V8_TQ_TYPE(SmiTagged<ObjectTemplateInfoFlags>);
+  TaggedMember<Smi> data_;
 
  private:
   using IsImmutablePrototypeBit = base::BitField<bool, 0, 1, uint32_t>;

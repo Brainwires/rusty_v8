@@ -30,8 +30,12 @@ V8_EXPORT_PRIVATE constexpr Tagged<Smi>
 
 Tagged<Union<Smi, TrustedObject>> SharedFunctionInfo::GetTrustedData(
     IsolateForSandbox isolate) const {
-  return TrustedCast<Union<Smi, TrustedObject>>(
-      trusted_function_data_.load_if_published(isolate));
+  if (HasUnpublishedTrustedData(isolate)) return Smi::zero();
+  return TrustedPointerField::ReadMaybeEmptyTrustedPointerField<
+      kTrustedDataIndirectPointerRange>(
+      Tagged<HeapObject>(this),
+      offsetof(SharedFunctionInfo, trusted_function_data_), isolate,
+      kAcquireLoad);
 }
 
 uint32_t SharedFunctionInfo::Hash() {
@@ -43,23 +47,42 @@ uint32_t SharedFunctionInfo::Hash() {
   return static_cast<uint32_t>(base::hash_combine(start_pos, script_id));
 }
 
-SharedFunctionInfo::SharedFunctionInfo(const AllocationWitness& witness,
-                                       int unique_id)
-    : HeapObject(witness.roots().shared_function_info_map()),
-      // Generally functions won't have feedback, unless they have been created
-      // from a FunctionLiteral. Those can just reset this field to keep the
-      // SharedFunctionInfo in a consistent state.
-      outer_scope_info_or_feedback_metadata_(witness.roots().the_hole_value()),
-      script_(witness.roots().undefined_value()),
-      unique_id_(unique_id) {
-  UpdateFunctionMapIndex();
-}
+void SharedFunctionInfo::Init(ReadOnlyRoots ro_roots, int unique_id) {
+  DisallowGarbageCollection no_gc;
 
-SharedFunctionInfo::SharedFunctionInfo(const AllocationWitness& witness,
-                                       Tagged<SharedFunctionInfo> other,
-                                       IsolateForSandbox isolate)
-    : HeapObject(witness.roots().shared_function_info_map()) {
-  CopyFrom(other, isolate);
+  // Set the function data to the "illegal" builtin. Ideally we'd use some sort
+  // of "uninitialized" marker here, but it's cheaper to use a valid builtin and
+  // avoid having to do uninitialized checks elsewhere.
+  set_builtin_id(Builtin::kIllegal);
+
+  // Set the name to the no-name sentinel, this can be updated later.
+  set_name_or_scope_info(SharedFunctionInfo::kNoSharedNameSentinel,
+                         kReleaseStore, SKIP_WRITE_BARRIER);
+
+  // Generally functions won't have feedback, unless they have been created
+  // from a FunctionLiteral. Those can just reset this field to keep the
+  // SharedFunctionInfo in a consistent state.
+  set_raw_outer_scope_info_or_feedback_metadata(ro_roots.the_hole_value(),
+                                                SKIP_WRITE_BARRIER);
+  set_script(ro_roots.undefined_value(), kReleaseStore, SKIP_WRITE_BARRIER);
+  set_function_literal_id(kInvalidInfoId, kRelaxedStore);
+  set_unique_id(unique_id);
+
+  // Set integer fields (smi or int, depending on the architecture).
+  set_length(0);
+  set_internal_formal_parameter_count(JSParameterCount(0));
+  set_expected_nof_properties(0);
+  set_raw_function_token_offset(0);
+
+  // All flags default to false or 0, except ConstructAsBuiltinBit just because
+  // we're using the kIllegal builtin.
+  set_flags(ConstructAsBuiltinBit::encode(true), kRelaxedStore);
+  set_flags2(0);
+
+  UpdateFunctionMapIndex();
+
+  set_age(0);
+  set_feedback_slot(0);
 }
 
 // LINT.IfChange(GetSharedFunctionInfoCode)
@@ -327,7 +350,7 @@ Handle<String> SharedFunctionInfo::DebugName(
 #if V8_ENABLE_WEBASSEMBLY
   if (shared->HasWasmExportedFunctionData(isolate) && allow_allocation) {
     return isolate->factory()
-        ->NewStringFromUtf8(shared->DebugNameCStr().get())
+        ->NewStringFromUtf8(base::CStrVector(shared->DebugNameCStr().get()))
         .ToHandleChecked();
   }
 #endif  // V8_ENABLE_WEBASSEMBLY
@@ -348,7 +371,9 @@ bool SharedFunctionInfo::PassesFilter(const char* raw_filter) {
   if (V8_LIKELY(raw_filter[0] == '*' && raw_filter[1] == '\0')) {
     return true;
   }
-  return v8::internal::PassesFilter(DebugNameCStr().get(), raw_filter);
+  base::Vector<const char> filter = base::CStrVector(raw_filter);
+  return v8::internal::PassesFilter(base::CStrVector(DebugNameCStr().get()),
+                                    filter);
 }
 
 bool SharedFunctionInfo::HasSourceCode() const {
@@ -519,7 +544,7 @@ void SharedFunctionInfo::DisableOptimization(Isolate* isolate,
                                              BailoutReason reason) {
   DCHECK_NE(reason, BailoutReason::kNoReason);
 
-  set_flags(flags(kRelaxedLoad).with_disabled_optimization_reason(reason),
+  set_flags(DisabledOptimizationReasonBits::update(flags(kRelaxedLoad), reason),
             kRelaxedStore);
   // Code should be the lazy compilation stub or else interpreted.
   if constexpr (DEBUG_BOOL) {
@@ -790,12 +815,12 @@ int SharedFunctionInfo::EndPosition() const {
 }
 
 CachedTieringDecision SharedFunctionInfo::cached_tiering_decision() {
-  return flags2().cached_tiering_decision();
+  return CachedTieringDecisionBits::decode(flags2());
 }
 
 void SharedFunctionInfo::set_cached_tiering_decision(
     CachedTieringDecision decision) {
-  set_flags2(flags2().with_cached_tiering_decision(decision));
+  set_flags2(CachedTieringDecisionBits::update(flags2(), decision));
 }
 
 // static

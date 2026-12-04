@@ -5,7 +5,6 @@
 #ifndef V8_HEAP_FACTORY_BASE_H_
 #define V8_HEAP_FACTORY_BASE_H_
 
-#include <algorithm>
 #include <string_view>
 
 #include "src/base/export-template.h"
@@ -20,14 +19,8 @@
 #ifndef V8_METAGEN_GENERATION_PASS
 // Forward declarations only, and generated after the metagen harvest
 // parses this header. The harvest reads class definitions, so nothing
-// it collects comes from here. The checked-in copy under src/gen/ if
-// v8_use_checked_in_generated_headers, the generated header otherwise.
-// See src/gen/README.md.
-#ifdef V8_USE_CHECKED_IN_GENERATED_HEADERS
-#include "src/gen/intl-wasm/class-forward-declarations.h"  // IWYU pragma: export
-#else
-#include "torque-generated/class-forward-declarations.h"  // IWYU pragma: export, nogncheck
-#endif
+// it collects comes from here.
+#include "torque-generated/class-forward-declarations.h"
 #endif
 
 namespace v8 {
@@ -105,11 +98,6 @@ struct NewCodeOptions {
 template <typename Impl>
 class FactoryBase {
  public:
-  template <typename T, typename... Args>
-  inline DirectHandle<T> New(AllocationType allocation, Args&&... args);
-  template <typename T, AllocationType kAllocation, typename... Args>
-  inline DirectHandle<T> New(Args&&... args);
-
   Handle<Code> NewCode(const NewCodeOptions& options);
 
   DirectHandle<CodeWrapper> NewCodeWrapper();
@@ -141,12 +129,17 @@ class FactoryBase {
   inline Handle<HeapNumber> NewHeapNumber(double value);
   template <AllocationType allocation = AllocationType::kYoung>
   inline Handle<HeapNumber> NewHeapNumberFromBits(uint64_t bits);
+  template <AllocationType allocation = AllocationType::kYoung>
+  inline Handle<HeapNumber> NewHeapNumberWithHoleNaN();
 
   template <AllocationType allocation = AllocationType::kYoung>
   inline Handle<HeapNumber> NewHeapInt32(int32_t value);
 
-  template <AllocationType allocation = AllocationType::kYoung>
-  inline Handle<UninitializedHeapNumber> NewUninitializedHeapNumber();
+  template <AllocationType allocation>
+  Handle<HeapNumber> NewHeapNumber();
+
+  Handle<Struct> NewStruct(InstanceType type,
+                           AllocationType allocation = AllocationType::kYoung);
 
   // Create a pre-tenured empty AccessorPair.
   Handle<AccessorPair> NewAccessorPair();
@@ -310,14 +303,6 @@ class FactoryBase {
       base::Vector<const uint8_t> string, bool convert_encoding = false);
   Handle<InternalizedString> InternalizeString(
       base::Vector<const uint16_t> string, bool convert_encoding = false);
-  Handle<InternalizedString> InternalizeString(std::string_view str,
-                                               bool convert_encoding = false) {
-    DCHECK(std::all_of(str.begin(), str.end(), [](char c) {
-      return static_cast<unsigned char>(c) <= 0x7f;
-    }));
-    return InternalizeString(base::OneByteVector(str.data(), str.size()),
-                             convert_encoding);
-  }
 
   template <class StringTableKey>
   Handle<InternalizedString> InternalizeStringWithKey(StringTableKey* key);
@@ -396,9 +381,9 @@ class FactoryBase {
       Tagged<Smi> number, NumberCacheMode mode = NumberCacheMode::kBoth);
 
   V8_WARN_UNUSED_RESULT MaybeHandle<SeqOneByteString> NewRawSharedOneByteString(
-      uint32_t length);
+      int length);
   V8_WARN_UNUSED_RESULT MaybeHandle<SeqTwoByteString> NewRawSharedTwoByteString(
-      uint32_t length);
+      int length);
 
   // Allocates a new BigInt with {length} digits. Only to be used by
   // MutableBigInt::New*.
@@ -418,11 +403,11 @@ class FactoryBase {
   Handle<ClassPositions> NewClassPositions(int start, int end);
 
   Handle<SwissNameDictionary> NewSwissNameDictionary(
-      uint32_t at_least_space_for = kSwissNameDictionaryInitialCapacity,
+      int at_least_space_for = kSwissNameDictionaryInitialCapacity,
       AllocationType allocation = AllocationType::kYoung);
 
   Handle<SwissNameDictionary> NewSwissNameDictionaryWithCapacity(
-      uint32_t capacity, AllocationType allocation);
+      int capacity, AllocationType allocation);
 
   DirectHandle<FunctionTemplateRareData> NewFunctionTemplateRareData();
 
@@ -450,10 +435,13 @@ class FactoryBase {
   Tagged<HeapObject> AllocateRawWeakArrayList(uint32_t length,
                                               AllocationType allocation);
 
-  AllocationWitness AllocateWithWitness(
-      int size, AllocationType allocation,
-      AllocationAlignment alignment = kTaggedAligned,
-      AllocationHint hint = AllocationHint());
+  template <typename StructType>
+  inline Tagged<StructType> NewStructInternal(InstanceType type,
+                                              AllocationType allocation,
+                                              bool initialize_fields = true);
+  inline Tagged<Struct> NewStructInternal(ReadOnlyRoots roots, Tagged<Map> map,
+                                          int size, AllocationType allocation,
+                                          bool initialize_fields);
 
   Tagged<HeapObject> AllocateRawWithImmortalMap(
       int size, AllocationType allocation, Tagged<Map> map,
@@ -478,7 +466,7 @@ class FactoryBase {
 
   template <typename SeqStringT>
   MaybeHandle<SeqStringT> NewRawStringWithMap(
-      uint32_t length, Tagged<Map> map, AllocationType allocation,
+      int length, Tagged<Map> map, AllocationType allocation,
       AllocationHint hint = AllocationHint());
 
  private:

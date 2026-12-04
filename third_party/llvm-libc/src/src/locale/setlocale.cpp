@@ -1,14 +1,9 @@
-//===----------------------------------------------------------------------===//
+//===-- Implementation of setlocale ---------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
-//===----------------------------------------------------------------------===//
-///
-/// \file
-/// Implementation of setlocale.
-///
 //===----------------------------------------------------------------------===//
 
 #include "src/locale/setlocale.h"
@@ -20,14 +15,9 @@
 namespace LIBC_NAMESPACE_DECL {
 
 LLVM_LIBC_FUNCTION(char *, setlocale, (int category, const char *locale_name)) {
-  if (category > LC_ALL)
+  cpp::string_view name(locale_name);
+  if (category > LC_ALL || (!name.empty() && name != "C"))
     return nullptr;
-
-  if (locale_name != nullptr) {
-    cpp::string_view name(locale_name);
-    if (!name.empty() && name != "C")
-      return nullptr;
-  }
 
   static char locale_str[] = "C";
   return locale_str;

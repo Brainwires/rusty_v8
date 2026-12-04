@@ -159,7 +159,7 @@ UseInfo TruncatingUseInfoFromRepresentation(
     case MachineRepresentation::kTaggedPointer:
       return UseInfo::TaggedPointer();
     case MachineRepresentation::kTagged:
-    case MachineRepresentation::kTrustedPointer:
+    case MachineRepresentation::kIndirectPointer:
     case MachineRepresentation::kMapWord:
       return UseInfo::AnyTagged();
     case MachineRepresentation::kFloat64:
@@ -1646,8 +1646,8 @@ class RepresentationSelector {
       BaseTaggedness base_taggedness,
       MachineRepresentation field_representation, Type field_type,
       MachineRepresentation value_representation, Node* value) {
-    if (CanBeTrustedPointer(field_representation)) {
-      return kTrustedPointerWriteBarrier;
+    if (CanBeIndirectPointer(field_representation)) {
+      return kIndirectPointerWriteBarrier;
     } else if (base_taggedness == kTaggedBase &&
                CanBeTaggedPointer(field_representation)) {
       Type value_type = NodeProperties::GetType(value);
@@ -4024,7 +4024,10 @@ class RepresentationSelector {
       }
       case IrOpcode::kStringLength:
       case IrOpcode::kStringWrapperLength: {
-        VisitUnop<T>(node, UseInfo::TaggedPointer(),
+        // TODO(bmeurer): The input representation should be TaggedPointer.
+        // Fix this once we have a dedicated StringConcat/JSStringAdd
+        // operator, which marks it's output as TaggedPointer properly.
+        VisitUnop<T>(node, UseInfo::AnyTagged(),
                      MachineRepresentation::kWord32);
         return;
       }

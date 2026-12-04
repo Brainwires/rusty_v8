@@ -31,6 +31,12 @@ class JavaScriptFrame;
     kHasSideEffectToReceiver)                                                  \
   V(_, bound_function_name, BoundFunctionName, kHasNoSideEffect,               \
     kHasSideEffectToReceiver)                                                  \
+  IF_FUNCTION_ARGUMENTS_CALLER_ARE_OWN_PROPS(                                  \
+      V, _, function_arguments, FunctionArguments, kHasNoSideEffect,           \
+      kHasSideEffectToReceiver)                                                \
+  IF_FUNCTION_ARGUMENTS_CALLER_ARE_OWN_PROPS(V, _, function_caller,            \
+                                             FunctionCaller, kHasNoSideEffect, \
+                                             kHasSideEffectToReceiver)         \
   V(_, function_name, FunctionName, kHasNoSideEffect,                          \
     kHasSideEffectToReceiver)                                                  \
   V(_, function_length, FunctionLength, kHasNoSideEffect,                      \
@@ -116,7 +122,8 @@ class Accessors : public AllStatic {
 
   // Used to implement legacy .arguments and .caller.
   //
-  // TODO(https://crbug.com/414525205): Move these out of accessors.
+  // TODO(syg): Move these out of accessors once
+  // V8_FUNCTION_ARGUMENTS_CALLER_ARE_OWN_PROPS is removed.
   static DirectHandle<Object> GetLegacyFunctionArguments(
       Isolate* isolate, DirectHandle<JSFunction> function);
   static DirectHandle<Object> GetLegacyFunctionCaller(

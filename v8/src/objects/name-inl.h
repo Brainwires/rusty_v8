@@ -25,44 +25,49 @@
 namespace v8 {
 namespace internal {
 
-Tagged<UnionOf<String, Undefined>> Symbol::description() const {
+
+Tagged<PrimitiveHeapObject> Symbol::description() const {
   return description_.load();
 }
-void Symbol::set_description(Tagged<UnionOf<String, Undefined>> value,
+void Symbol::set_description(Tagged<PrimitiveHeapObject> value,
                              WriteBarrierMode mode) {
   SLOW_DCHECK(IsString(value) || IsUndefined(value));
   description_.store(this, value, mode);
 }
 
 BIT_FIELD_ACCESSORS(Symbol, flags, is_well_known_symbol,
-                    Symbol::Flags::IsWellKnownSymbolBit)
+                    Symbol::IsWellKnownSymbolBit)
 BIT_FIELD_ACCESSORS(Symbol, flags, is_in_public_symbol_table,
-                    Symbol::Flags::IsInPublicSymbolTableBit)
+                    Symbol::IsInPublicSymbolTableBit)
 BIT_FIELD_ACCESSORS(Symbol, flags, is_interesting_symbol,
-                    Symbol::Flags::IsInterestingSymbolBit)
+                    Symbol::IsInterestingSymbolBit)
 
 bool Symbol::is_any_private() const {
-  return private_symbol_kind() != PrivateSymbolKind::kPublic;
+  return Symbol::PrivateSymbolKindBits::decode(flags()) !=
+         PrivateSymbolKind::kPublic;
 }
 
 void Symbol::set_private_symbol_kind(PrivateSymbolKind kind) {
-  set_flags(flags().with_private_symbol_kind(kind));
+  set_flags(Symbol::PrivateSymbolKindBits::update(flags(), kind));
 }
 
 bool Symbol::is_private_internal() const {
-  return private_symbol_kind() == PrivateSymbolKind::kInternal;
+  return Symbol::PrivateSymbolKindBits::decode(flags()) ==
+         PrivateSymbolKind::kInternal;
 }
 
 bool Symbol::is_private_brand() const {
-  return private_symbol_kind() == PrivateSymbolKind::kBrand;
+  return Symbol::PrivateSymbolKindBits::decode(flags()) ==
+         PrivateSymbolKind::kBrand;
 }
 
 PrivateSymbolKind Symbol::private_symbol_kind() const {
-  return flags().private_symbol_kind();
+  return Symbol::PrivateSymbolKindBits::decode(flags());
 }
 
 bool Symbol::is_any_private_name() const {
-  return private_symbol_kind() >= PrivateSymbolKind::kFieldName;
+  return Symbol::PrivateSymbolKindBits::decode(flags()) >=
+         PrivateSymbolKind::kFieldName;
 }
 
 bool IsPublicSymbol(Tagged<Object> obj) {

@@ -73,7 +73,7 @@ transitioning javascript builtin ObjectFromEntries(
       ReThrowWithMessage(context, e, message);
     }
   } label Throw deferred {
-    ThrowTypeError(MessageTemplate::kNotIterable, iterable);
+    ThrowTypeError(MessageTemplate::kNotIterable);
   }
 }
 }  // namespace object

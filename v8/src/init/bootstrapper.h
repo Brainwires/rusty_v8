@@ -29,10 +29,10 @@ class SourceCodeCache final {
 
   void Iterate(RootVisitor* v);
 
-  bool Lookup(Isolate* isolate, std::string_view name,
+  bool Lookup(Isolate* isolate, base::Vector<const char> name,
               DirectHandle<SharedFunctionInfo>* handle);
 
-  void Add(Isolate* isolate, std::string_view name,
+  void Add(Isolate* isolate, base::Vector<const char> name,
            DirectHandle<SharedFunctionInfo> shared);
 
  private:

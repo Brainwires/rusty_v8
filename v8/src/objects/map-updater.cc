@@ -5,9 +5,9 @@
 #include "src/objects/map-updater.h"
 
 #include <optional>
+#include <queue>
 
 #include "src/base/platform/mutex.h"
-#include "src/base/small-vector.h"
 #include "src/common/globals.h"
 #include "src/execution/frames.h"
 #include "src/execution/isolate.h"
@@ -486,13 +486,7 @@ void MapUpdater::CompleteInobjectSlackTracking(Isolate* isolate,
       int old_visitor_id = Map::GetVisitorId(map);
       int new_unused = map->UnusedPropertyFields() - slack;
 #endif
-      // Synchronize with the concurrent sweeper (see
-      // `LiveObjectRange::iterator::ReadMapAndSize`): if the sweeper observes
-      // this shrunk `instance_size` via an acquire load, a subsequent reload of
-      // an object's map is guaranteed to see any map migration that happened
-      // before slack tracking completed.
-      DCHECK(IsJSObjectMap(map));
-      map->set_instance_size(map->InstanceSizeFromSlack(slack), kReleaseStore);
+      map->set_instance_size(map->InstanceSizeFromSlack(slack));
       map->set_construction_counter(Map::kNoSlackTracking);
       DCHECK_EQ(old_visitor_id, Map::GetVisitorId(map));
       DCHECK_EQ(new_unused, map->UnusedPropertyFields());
@@ -1285,21 +1279,18 @@ void MapUpdater::UpdateFieldType(Isolate* isolate, DirectHandle<Map> map,
     JSObject::InvalidatePrototypeChains(*map);
   }
 
-  // Use SmallVector with an index cursor for BFS traversal instead of
-  // std::queue (backed by std::deque) to avoid a 4 KiB heap allocation for
-  // typical transition trees.
-  base::SmallVector<Tagged<Map>, 64> backlog;
-  backlog.push_back(*map);
-  base::SmallVector<Tagged<Map>, 16> sidestep_transition;
+  std::queue<Tagged<Map>> backlog;
+  backlog.push(*map);
+  std::vector<Tagged<Map>> sidestep_transition;
 
   ReadOnlyRoots roots(isolate);
-  size_t i = 0;
-  while (i < backlog.size()) {
-    Tagged<Map> current = backlog[i++];
+  while (!backlog.empty()) {
+    Tagged<Map> current = backlog.front();
+    backlog.pop();
 
     TransitionsAccessor transitions(isolate, current);
     transitions.ForEachTransition(
-        &no_gc, [&](Tagged<Map> target) { backlog.push_back(target); },
+        &no_gc, [&](Tagged<Map> target) { backlog.push(target); },
         [&](Tagged<Object> target) {
           if (!target.IsSmi() && !Cast<Map>(target)->is_deprecated()) {
             sidestep_transition.push_back(Cast<Map>(target));

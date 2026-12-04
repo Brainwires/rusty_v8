@@ -14,7 +14,7 @@ SRC_DIR = os.path.dirname(
 
 sys.path.append(os.path.join(SRC_DIR, 'testing', 'scripts'))
 
-import common  # noqa: E402
+import common
 
 
 def main():

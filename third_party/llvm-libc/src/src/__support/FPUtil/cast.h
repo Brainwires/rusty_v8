@@ -16,8 +16,7 @@
 #include "src/__support/CPP/type_traits.h"
 #include "src/__support/macros/properties/types.h"
 
-namespace LIBC_NAMESPACE_DECL {
-namespace fputil {
+namespace LIBC_NAMESPACE::fputil {
 
 // TODO: Add optimization for known good targets with fast
 // float to float16 conversion:
@@ -56,7 +55,7 @@ cast(InType x) {
         }
 
         InStorageType x_mant = x_bits.get_mantissa();
-        if constexpr (InFPBits::FRACTION_LEN > OutFPBits::FRACTION_LEN)
+        if (InFPBits::FRACTION_LEN > OutFPBits::FRACTION_LEN)
           x_mant >>= InFPBits::FRACTION_LEN - OutFPBits::FRACTION_LEN;
         return OutFPBits::quiet_nan(x_bits.sign(),
                                     static_cast<OutStorageType>(x_mant))
@@ -76,7 +75,6 @@ cast(InType x) {
   }
 }
 
-} // namespace fputil
-} // namespace LIBC_NAMESPACE_DECL
+} // namespace LIBC_NAMESPACE::fputil
 
 #endif // LLVM_LIBC_SRC___SUPPORT_FPUTIL_CAST_H

@@ -529,14 +529,14 @@ V8_EXPORT_PRIVATE std::ostream& operator<<(
 class LoadTrustedPointerOperator final
     : public Operator1<LoadTrustedPointerParameters> {
  public:
-  LoadTrustedPointerOperator(int offset, TrustedPointerTagRange tag)
+  LoadTrustedPointerOperator(int offset, IndirectPointerTagRange tag)
       : Operator1<LoadTrustedPointerParameters>(
             IrOpcode::kLoadTrustedPointer, Operator::kEliminatable,
             "LoadTrustedPointer", 1, 1, 1, 1, 1, 0, {offset, tag}) {}
 };
 
 const Operator* CommonOperatorBuilder::LoadTrustedPointer(
-    int offset, TrustedPointerTagRange tag) {
+    int offset, IndirectPointerTagRange tag) {
   return zone_->New<LoadTrustedPointerOperator>(offset, tag);
 }
 #endif  // V8_ENABLE_SANDBOX

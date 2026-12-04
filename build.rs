@@ -127,8 +127,6 @@ fn main() {
   // because we store everything in a parent directory of OUT_DIR.
   let _lockfile = acquire_lock();
 
-  check_multi_cage_config();
-
   // Build from source
   if env_bool("V8_FROM_SOURCE") {
     if is_asan && env::var_os("OPT_LEVEL").unwrap_or_default() == "0" {
@@ -171,11 +169,12 @@ fn acquire_lock() -> LockFile {
 }
 
 fn build_binding() {
-  // Bindgen needs Clang 21.1+ for V8's libc++ builtin type traits.
+  // Bindgen needs a libclang new enough for V8's libc++ (Clang 23 for V8
+  // 15.6; see DENEXT.md).
   if env::var("LIBCLANG_PATH").is_err() {
-    eprintln!("Warning: LIBCLANG_PATH not set. Bindgen requires Clang 21.1+.");
-    eprintln!("Set LIBCLANG_PATH to your Clang 21 installation:");
-    eprintln!("  Linux:  export LIBCLANG_PATH=/usr/lib/llvm-21/lib");
+    eprintln!("Warning: LIBCLANG_PATH not set. Bindgen requires Clang 23.");
+    eprintln!("Set LIBCLANG_PATH to your Clang 23 installation:");
+    eprintln!("  Linux:  export LIBCLANG_PATH=/usr/lib/llvm-23/lib");
     eprintln!("  macOS:  export LIBCLANG_PATH=$(brew --prefix llvm)/lib");
     eprintln!(
       "  Windows: set LIBCLANG_PATH to the directory containing libclang.dll"
@@ -185,8 +184,8 @@ fn build_binding() {
   // bindgen (clang-sys) also runs a `clang` executable to learn the default
   // include paths, and takes the first one on PATH unless CLANG_PATH names
   // one. A different Clang than the libclang mixes two versions' builtin
-  // headers, which V8's libc++ does not survive ("reference to unresolved
-  // using declaration"). Use the clang beside LIBCLANG_PATH. (denext)
+  // headers, which V8 15.6's libc++ does not survive ("reference to
+  // unresolved using declaration"). Use the clang beside LIBCLANG_PATH.
   if env::var_os("CLANG_PATH").is_none()
     && let Ok(libclang_path) = env::var("LIBCLANG_PATH")
     && let Some(llvm_dir) = Path::new(&libclang_path).parent()
@@ -240,9 +239,11 @@ fn build_binding() {
     "-isystembuildtools/third_party/libc++".to_string(),
     "-isystemthird_party/libc++/src/include".to_string(),
     "-isystemthird_party/libc++abi/src/include".to_string(),
-    // libc++ now defines std::aligned_union with a recursive variadic union
-    // that bindgen can't lay out ("Not an item" panic). Nothing we bind uses
-    // it, so skip that header by defining its include guard.
+    // libc++'s `std::aligned_union` (V8 15.6's libc++ 97b436d) is a recursive
+    // variadic union that makes bindgen panic while laying out bitfields
+    // ("Not an item: ItemId(..)"). Nothing bindgen reads uses it (it is
+    // deprecated and only <type_traits> includes it), so its include guard
+    // keeps the header out of bindgen's parse. The C++ build is unaffected.
     "-D_LIBCPP___TYPE_TRAITS_ALIGNED_UNION_H".to_string(),
   ];
 
@@ -414,7 +415,6 @@ fn build_v8(is_asan: bool) {
   }
 
   download_rust_toolchain();
-  download_gcs_dep("third_party/llvm-libclang");
 
   // `#[cfg(...)]` attributes don't work as expected from build.rs -- they refer to the configuration
   // of the host system which the build.rs script will be running on. In short, `cfg!(target_<os/arch>)`
@@ -459,15 +459,6 @@ fn build_v8(is_asan: bool) {
         opts.push("v8_enable_pointer_compression=false");
       }
 
-      if multi_cage_requested() {
-        // Give each isolate group its own pointer compression cage, which is
-        // what `v8::IsolateGroup::CanCreateNewGroups()` reports on. V8 turns
-        // `v8_enable_partition_alloc` and `v8_enable_external_code_space` off
-        // by themselves in this mode; both of their defaults are derived from
-        // the shared cage flag.
-        opts.push("v8_enable_pointer_compression_shared_cage=false");
-      }
-
       opts
     }
   };
@@ -481,11 +472,22 @@ fn build_v8(is_asan: bool) {
     env::var("CARGO_FEATURE_V8_ENABLE_V8_CHECKS").is_ok()
   ));
 
-  // V8 15.6 and 15.8 run API interrupt callbacks (Isolate::RequestInterrupt)
-  // under DisallowJavascriptExecution unless this is off, and abort the
-  // process if one runs JavaScript. Embedders dispatch inspector messages from
-  // interrupts (Deno's inspector does), so turn the check off, as V8 does for
-  // Node. (denext)
+  // V8 15.6 harvests its instance types with `metagen`, which needs a
+  // separately downloaded libclang package (`third_party/llvm-libclang`, a GCS
+  // entry in V8's DEPS) plus `gn` and a bare `python` on PATH. Use Torque's
+  // instance-type emission instead, as V8's "no metagen" builders do; Torque
+  // runs either way, and the metagen action then leaves the build graph.
+  if !env::var("GN_ARGS")
+    .unwrap_or_default()
+    .contains("v8_use_metagen_instance_types")
+  {
+    gn_args.push("v8_use_metagen_instance_types=false".to_string());
+  }
+
+  // V8 15.6 runs API interrupt callbacks (Isolate::RequestInterrupt) under
+  // DisallowJavascriptExecution unless this is off, and aborts the process if
+  // one runs JavaScript. Embedders dispatch inspector messages from interrupts
+  // (Deno's inspector does), so turn the check off, as V8 does for Node.
   if !env::var("GN_ARGS")
     .unwrap_or_default()
     .contains("v8_disallow_js_in_api_interrupts_is_checked")
@@ -557,14 +559,6 @@ fn build_v8(is_asan: bool) {
       maybe_install_sysroot("arm64");
       maybe_install_sysroot("amd64");
     }
-  }
-  // Without this, GN defaults target_cpu to host_cpu, which the Apple Silicon
-  // block above pins to "arm64". An x86_64 macOS build hosted on arm64 (as CI
-  // does, to stay on the free standard runner) would then silently produce an
-  // arm64 V8 for an x86_64 Rust target. On an x86_64 host this matches GN's
-  // own default and is a no-op.
-  if target_arch == "x86_64" {
-    gn_args.push(r#"target_cpu="x64""#.to_string());
   }
   if target_arch == "arm" {
     gn_args.push(r#"target_cpu="arm""#.to_string());
@@ -816,19 +810,6 @@ fn download_rust_toolchain() {
   );
 }
 
-/// Downloads a GCS dependency listed in V8's DEPS, such as the libclang
-/// Python bindings that V8's metagen step needs.
-fn download_gcs_dep(dir: &str) {
-  assert!(
-    Command::new(python())
-      .arg("./tools/rust_toolchain.py")
-      .arg(dir)
-      .status()
-      .unwrap()
-      .success()
-  );
-}
-
 fn prebuilt_profile() -> &'static str {
   let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
   // Use v8 in release mode unless $V8_FORCE_DEBUG=true
@@ -838,39 +819,6 @@ fn prebuilt_profile() -> &'static str {
   } else {
     "release"
   }
-}
-
-fn multi_cage_requested() -> bool {
-  env::var("CARGO_FEATURE_V8_ENABLE_MULTI_CAGE").is_ok()
-}
-
-/// The multi-cage configuration differs from the published `_ptrcomp` builds in
-/// ways that don't show up at link time: it swaps
-/// `V8_COMPRESS_POINTERS_IN_SHARED_CAGE` for
-/// `V8_COMPRESS_POINTERS_IN_MULTIPLE_CAGES` and turns off partition_alloc and
-/// the external code space. Nothing publishes a static library built that way,
-/// so without this check enabling the feature would quietly download the shared
-/// cage `_ptrcomp` library, link successfully, and leave
-/// `IsolateGroup::can_create_new_groups()` returning false at run time.
-fn check_multi_cage_config() {
-  if !multi_cage_requested() {
-    return;
-  }
-  assert!(
-    env::var("CARGO_FEATURE_V8_ENABLE_SANDBOX").is_err(),
-    "The 'v8_enable_multi_cage' and 'v8_enable_sandbox' features are mutually \
-     exclusive: V8's sandbox requires a shared pointer compression cage."
-  );
-  // A custom archive is the other supported way to consume an experimental
-  // configuration, so take the embedder's word for it if one is supplied.
-  assert!(
-    env_bool("V8_FROM_SOURCE") || env::var_os("RUSTY_V8_ARCHIVE").is_some(),
-    "The 'v8_enable_multi_cage' feature requires building V8 from source (set \
-     V8_FROM_SOURCE=1) or supplying a matching library via RUSTY_V8_ARCHIVE. \
-     No prebuilt libraries are published for this configuration, and the \
-     prebuilt '_ptrcomp' libraries use a shared cage, in which isolate groups \
-     cannot be created."
-  );
 }
 
 fn prebuilt_features_suffix() -> String {
@@ -2148,18 +2096,6 @@ fn ninja(gn_out_dir: &Path, maybe_env: Option<NinjaEnv>) -> Command {
   {
     cmd.arg("-j");
     cmd.arg(jobs);
-  }
-  // V8's metagen step runs `gn desc` itself and looks for gn only under
-  // buildtools/ or on PATH, so put the gn we use first on PATH.
-  if let Ok(gn) = env::var("GN")
-    && let Some(gn_dir) = Path::new(&gn).parent()
-    && !gn_dir.as_os_str().is_empty()
-  {
-    let mut paths = vec![gn_dir.to_path_buf()];
-    if let Some(path) = env::var_os("PATH") {
-      paths.extend(env::split_paths(&path));
-    }
-    cmd.env("PATH", env::join_paths(paths).unwrap());
   }
   if let Some(env) = maybe_env {
     for item in env {

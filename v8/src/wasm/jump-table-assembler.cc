@@ -763,14 +763,11 @@ bool JumpTableAssembler::EmitJumpSlot(Address target) {
   emit<uint32_t>(shared[3]);
 
   // Atomically emit the 64-bit value on an aligned address.
-  CHECK(IsAligned(pc_, kSystemPointerSize));
-  emit<Address>(target, kRelaxedStore);
+  DCHECK(IsAligned(pc_, kSystemPointerSize));
+  emit<Address>(target);
 
   // Commit the changes to the sequence by (possibly) changing the first
-  // instruction. The instruction will change between 'jal' and 'auipc'. It must
-  // be written atomically: the jump table can be patched while other threads
-  // are concurrently executing this slot, so a concurrent instruction fetch
-  // must observe either the old or the new instruction, never a mix of the two.
+  // instruction. The instruction will change between 'jal' and 'auipc'.
   intptr_t relative_target = target - first;
   if (is_int21(relative_target)) {
     int32_t imm21 = static_cast<int32_t>(relative_target);
@@ -780,12 +777,10 @@ bool JumpTableAssembler::EmitJumpSlot(Address target) {
                     ((imm21 & 0x800) << 9) |     // bit  11
                     ((imm21 & 0x7fe) << 20) |    // bits 10-1
                     ((imm21 & 0x100000) << 11);  // bit  20
-    DCHECK(IsAligned(first, kInt32Size));
-    jit_allocation_.WriteValue(first, near, kRelaxedStore);
+    jit_allocation_.WriteUnalignedValue(first, near);
   } else {
     uint32_t far = RO_AUIPC | (t6.code() << kRdShift);
-    DCHECK(IsAligned(first, kInt32Size));
-    jit_allocation_.WriteValue(first, far, kRelaxedStore);
+    jit_allocation_.WriteUnalignedValue(first, far);
   }
   return true;
 }

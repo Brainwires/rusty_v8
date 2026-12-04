@@ -160,9 +160,12 @@ MaybeDirectHandle<Object> CreateDynamicFunction(Isolate* isolate,
         JSFunction::GetDerivedMap(isolate, target, new_target));
 
     DirectHandle<SharedFunctionInfo> shared_info(function->shared(), isolate);
+    DirectHandle<Map> map =
+        Map::AsLanguageMode(isolate, initial_map, shared_info);
+
     DirectHandle<Context> context(function->context(), isolate);
     function = Factory::JSFunctionBuilder{isolate, shared_info, context}
-                   .set_map(initial_map)
+                   .set_map(map)
                    .set_allocation_type(AllocationType::kYoung)
                    .Build();
   }
@@ -311,6 +314,8 @@ BUILTIN(FunctionPrototypeToString) {
                             isolate->factory()->Function_string()));
 }
 
+#ifndef V8_FUNCTION_ARGUMENTS_CALLER_ARE_OWN_PROPS
+
 namespace {
 
 bool IsSloppyNormalJSFunction(Tagged<Object> receiver) {
@@ -368,6 +373,8 @@ BUILTIN(FunctionPrototypeLegacyCallerSetter) {
   isolate->CountUsage(v8::Isolate::kFunctionPrototypeCaller);
   return ReadOnlyRoots(isolate).undefined_value();
 }
+
+#endif  // !V8_FUNCTION_ARGUMENTS_CALLER_ARE_OWN_PROPS
 
 }  // namespace internal
 }  // namespace v8

@@ -152,7 +152,7 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
   OutOfLineRecordWrite(
       CodeGenerator* gen, Register object, Operand offset, Register value,
       RecordWriteMode mode, StubCallMode stub_mode,
-      TrustedPointerTag trusted_pointer_tag = kTrustedPointerNullTag)
+      IndirectPointerTag indirect_pointer_tag = kIndirectPointerNullTag)
       : OutOfLineCode(gen),
         object_(object),
         offset_(offset),
@@ -163,20 +163,20 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
 #endif  // V8_ENABLE_WEBASSEMBLY
         must_save_ra_(!gen->frame_access_state()->has_frame()),
         zone_(gen->zone()),
-        trusted_pointer_tag_(trusted_pointer_tag) {
+        indirect_pointer_tag_(indirect_pointer_tag) {
   }
 
   void Generate() final {
     // When storing an indirect pointer, the value will always be a
     // full/decompressed pointer.
     if (COMPRESS_POINTERS_BOOL &&
-        mode_ != RecordWriteMode::kValueIsTrustedPointer) {
+        mode_ != RecordWriteMode::kValueIsIndirectPointer) {
       __ DecompressTagged(value_, value_);
     }
 
     // No need to check value page flags with the indirect pointer write barrier
     // because the value is always an ExposedTrustedObject.
-    if (mode_ != RecordWriteMode::kValueIsTrustedPointer) {
+    if (mode_ != RecordWriteMode::kValueIsIndirectPointer) {
       __ CheckPageFlag(value_, MemoryChunk::kPointersToHereAreInterestingMask,
                        eq, exit());
     }
@@ -190,10 +190,10 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
     }
     if (mode_ == RecordWriteMode::kValueIsEphemeronKey) {
       __ CallEphemeronKeyBarrier(object_, offset_, save_fp_mode);
-    } else if (mode_ == RecordWriteMode::kValueIsTrustedPointer) {
-      DCHECK(IsValidTrustedPointerTag(trusted_pointer_tag_));
-      __ CallTrustedPointerBarrier(object_, offset_, save_fp_mode,
-                                   trusted_pointer_tag_);
+    } else if (mode_ == RecordWriteMode::kValueIsIndirectPointer) {
+      DCHECK(IsValidIndirectPointerTag(indirect_pointer_tag_));
+      __ CallIndirectPointerBarrier(object_, offset_, save_fp_mode,
+                                    indirect_pointer_tag_);
 #if V8_ENABLE_WEBASSEMBLY
     } else if (stub_mode_ == StubCallMode::kCallWasmRuntimeStub) {
       // A direct call to a wasm runtime stub defined in this module.
@@ -220,7 +220,7 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
 #endif  // V8_ENABLE_WEBASSEMBLY
   bool must_save_ra_;
   Zone* zone_;
-  TrustedPointerTag trusted_pointer_tag_;
+  IndirectPointerTag indirect_pointer_tag_;
 };
 
 #define CREATE_OOL_CLASS(ool_name, masm_ool_name, T)                 \
@@ -334,10 +334,10 @@ class OutOfLineVerifySkippedWriteBarrier final : public OutOfLineCode {
   Zone* zone_;
 };
 
-class OutOfLineVerifySkippedTrustedWriteBarrier final : public OutOfLineCode {
+class OutOfLineVerifySkippedIndirectWriteBarrier final : public OutOfLineCode {
  public:
-  OutOfLineVerifySkippedTrustedWriteBarrier(CodeGenerator* gen, Register object,
-                                            Register value)
+  OutOfLineVerifySkippedIndirectWriteBarrier(CodeGenerator* gen,
+                                             Register object, Register value)
       : OutOfLineCode(gen),
         object_(object),
         value_(value),
@@ -354,8 +354,8 @@ class OutOfLineVerifySkippedTrustedWriteBarrier final : public OutOfLineCode {
                                             ? SaveFPRegsMode::kSave
                                             : SaveFPRegsMode::kIgnore;
 
-    __ CallVerifySkippedTrustedWriteBarrierStubSaveRegisters(object_, value_,
-                                                             save_fp_mode);
+    __ CallVerifySkippedIndirectWriteBarrierStubSaveRegisters(object_, value_,
+                                                              save_fp_mode);
     if (must_save_ra_) {
       __ Pop(ra);
     }
@@ -860,8 +860,8 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       break;
     }
     case kArchCallJSFunction: {
-      uint32_t expected_parameter_count =
-          i.InputUint32(instr->JSCallExpectedParameterCountInputIndex());
+      uint32_t num_arguments =
+          i.InputUint32(instr->JSCallArgumentCountInputIndex());
       if (HasImmediateInput(instr, 0)) {
         Handle<HeapObject> constant =
             i.ToConstant(instr->InputAt(0)).ToHeapObject();
@@ -871,8 +871,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
             Builtin builtin = function->shared()->builtin_id();
             // Defer signature mismatch abort to run-time as optimized
             // unreachable calls can have mismatched signatures.
-            if (Builtins::IsCompatibleJSBuiltin(builtin,
-                                                expected_parameter_count)) {
+            if (Builtins::IsCompatibleJSBuiltin(builtin, num_arguments)) {
               __ CallBuiltin(builtin);
             } else {
               __ Abort(AbortReason::kJSSignatureMismatch);
@@ -883,7 +882,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
                 dispatch_handle);
             // Defer signature mismatch abort to run-time as optimized
             // unreachable calls can have mismatched signatures.
-            if (expected_parameter_count == expected) {
+            if (num_arguments >= expected) {
               __ RecordJSDispatchHandle(dispatch_handle, expected);
               __ CallJSDispatchEntry(dispatch_handle, expected);
             } else {
@@ -891,8 +890,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
             }
           }
         } else {
-          __ CallJSFunction(kJavaScriptCallTargetRegister,
-                            expected_parameter_count);
+          __ CallJSFunction(kJavaScriptCallTargetRegister, num_arguments);
         }
       } else {
         Register func = i.InputRegister(0);
@@ -905,7 +903,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
           __ Assert(eq, AbortReason::kWrongFunctionContext, cp,
                     Operand(scratch));
         }
-        __ CallJSFunction(func, expected_parameter_count);
+        __ CallJSFunction(func, num_arguments);
       }
       RecordCallPosition(instr);
       frame_access_state()->ClearSPDelta();
@@ -1090,7 +1088,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     case kArchStoreWithWriteBarrier: {
       RecordWriteMode mode = RecordWriteModeField::decode(instr->opcode());
       // Indirect pointer writes must use a different opcode.
-      DCHECK_NE(mode, RecordWriteMode::kValueIsTrustedPointer);
+      DCHECK_NE(mode, RecordWriteMode::kValueIsIndirectPointer);
       AddressingMode addressing_mode =
           AddressingModeField::decode(instr->opcode());
       Register object = i.InputRegister(0);
@@ -1118,7 +1116,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         __ StoreTaggedField(value, MemOperand(object, i.InputRegister(1)),
                             &trap_pc);
         RecordTrapInfoIfNeeded(zone(), this, opcode, instr, trap_pc);
-        if (mode > RecordWriteMode::kValueIsTrustedPointer) {
+        if (mode > RecordWriteMode::kValueIsIndirectPointer) {
           __ JumpIfSmi(value, ool->exit());
         }
         __ CheckPageFlag(object,
@@ -1167,7 +1165,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       MacroAssembler::BlockTrampolinePoolScope block_trampoline_pool(masm());
       RecordWriteMode mode = RecordWriteModeField::decode(instr->opcode());
       // Indirect pointer writes must use a different opcode.
-      DCHECK_NE(mode, RecordWriteMode::kValueIsTrustedPointer);
+      DCHECK_NE(mode, RecordWriteMode::kValueIsIndirectPointer);
       Register object = i.InputRegister(0);
       Register offset = i.InputRegister(1);
       Register value = i.InputRegister(2);
@@ -1186,7 +1184,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       // valid if the value isn't an indirect pointer. Otherwise the value will
       // be a pointer table index, which will always look like a Smi (but
       // actually reference a pointer in the pointer table).
-      if (mode > RecordWriteMode::kValueIsTrustedPointer) {
+      if (mode > RecordWriteMode::kValueIsIndirectPointer) {
         __ JumpIfSmi(value, ool->exit());
       }
       __ CheckPageFlag(object, MemoryChunk::kPointersFromHereAreInterestingMask,
@@ -1220,13 +1218,13 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       RecordTrapInfoIfNeeded(zone(), this, opcode, instr, trap_pc);
       break;
     }
-    case kArchStoreTrustedWithWriteBarrier: {
+    case kArchStoreIndirectWithWriteBarrier: {
       RecordWriteMode mode = RecordWriteModeField::decode(instr->opcode());
-      DCHECK_EQ(mode, RecordWriteMode::kValueIsTrustedPointer);
+      DCHECK_EQ(mode, RecordWriteMode::kValueIsIndirectPointer);
       AddressingMode addressing_mode =
           AddressingModeField::decode(instr->opcode());
-      TrustedPointerTag tag = static_cast<TrustedPointerTag>(i.InputInt64(3));
-      DCHECK(IsValidTrustedPointerTag(tag));
+      IndirectPointerTag tag = static_cast<IndirectPointerTag>(i.InputInt64(3));
+      DCHECK(IsValidIndirectPointerTag(tag));
       Register object = i.InputRegister(0);
       Register value = i.InputRegister(2);
 
@@ -1234,8 +1232,8 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         auto ool = zone()->New<OutOfLineRecordWrite>(
             this, object, Operand(i.InputInt32(1)), value, mode,
             DetermineStubCallMode(), tag);
-        __ StoreTrustedPointerField(value, MemOperand(object, i.InputInt32(1)),
-                                    &trap_pc);
+        __ StoreIndirectPointerField(value, MemOperand(object, i.InputInt32(1)),
+                                     &trap_pc);
         RecordTrapInfoIfNeeded(zone(), this, opcode, instr, trap_pc);
         __ JumpIfMarking(ool->entry());
         __ bind(ool->exit());
@@ -1244,7 +1242,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
         auto ool = zone()->New<OutOfLineRecordWrite>(
             this, object, Operand(i.InputRegister(1)), value, mode,
             DetermineStubCallMode(), tag);
-        __ StoreTrustedPointerField(
+        __ StoreIndirectPointerField(
             value, MemOperand(object, i.InputRegister(1)), &trap_pc);
         RecordTrapInfoIfNeeded(zone(), this, opcode, instr, trap_pc);
         __ CheckPageFlag(object,
@@ -1254,19 +1252,19 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       }
       break;
     }
-    case kArchStoreTrustedSkippedWriteBarrier: {
+    case kArchStoreIndirectSkippedWriteBarrier: {
       AddressingMode addressing_mode =
           AddressingModeField::decode(instr->opcode());
       Register object = i.InputRegister(0);
       Register value = i.InputRegister(2);
 
 #if DEBUG
-      TrustedPointerTag tag = static_cast<TrustedPointerTag>(i.InputInt64(3));
-      DCHECK(IsValidTrustedPointerTag(tag));
+      IndirectPointerTag tag = static_cast<IndirectPointerTag>(i.InputInt64(3));
+      DCHECK(IsValidIndirectPointerTag(tag));
 #endif  // DEBUG
 
       DCHECK(v8_flags.verify_write_barriers);
-      auto ool = zone()->New<OutOfLineVerifySkippedTrustedWriteBarrier>(
+      auto ool = zone()->New<OutOfLineVerifySkippedIndirectWriteBarrier>(
           this, object, value);
       __ jmp(ool->entry());
       __ bind(ool->exit());
@@ -1275,11 +1273,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
           masm());
       Operand offset(0);
       if (addressing_mode == kMode_MRI) {
-        __ StoreTrustedPointerField(value, MemOperand(object, i.InputInt32(1)),
-                                    &trap_pc);
+        __ StoreIndirectPointerField(value, MemOperand(object, i.InputInt32(1)),
+                                     &trap_pc);
       } else {
         DCHECK_EQ(addressing_mode, kMode_MRR);
-        __ StoreTrustedPointerField(
+        __ StoreIndirectPointerField(
             value, MemOperand(object, i.InputRegister(1)), &trap_pc);
       }
       RecordTrapInfoIfNeeded(zone(), this, opcode, instr, trap_pc);
@@ -2095,9 +2093,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       Register base = i.InputRegister(0);
       int32_t offset = i.InputInt32(1);
       Register table = i.InputRegister(2);
-      TrustedPointerTag first = static_cast<TrustedPointerTag>(i.InputInt32(3));
-      TrustedPointerTag last = static_cast<TrustedPointerTag>(i.InputInt32(4));
-      TrustedPointerTagRange tag_range(first, last);
+      IndirectPointerTag first =
+          static_cast<IndirectPointerTag>(i.InputInt32(3));
+      IndirectPointerTag last =
+          static_cast<IndirectPointerTag>(i.InputInt32(4));
+      IndirectPointerTagRange tag_range(first, last);
 
       Register destination = i.OutputRegister();
       Register handle = i.TempRegister(0);
@@ -2108,8 +2108,9 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ Alsl_d(handle, handle, table, kTrustedPointerTableEntrySizeLog2);
       __ Ld_d(destination, MemOperand(handle, 0));
 
-      if (IsFastTrustedPointerTagRange(tag_range)) {
-        uint64_t mask = ComputeUntaggingMaskForFastTrustedPointerTag(tag_range);
+      if (IsFastIndirectPointerTagRange(tag_range)) {
+        uint64_t mask =
+            ComputeUntaggingMaskForFastIndirectPointerTag(tag_range);
         __ And(destination, destination, Operand(mask));
       } else {
         Register tag = handle;  // Reuse handle for tag
@@ -2146,10 +2147,10 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
       __ StoreSandboxedPointerField(i.InputOrZeroRegister(index), mem);
       break;
     }
-    case kLoong64StoreTrustedPointer: {
+    case kLoong64StoreIndirectPointer: {
       size_t index = 0;
       MemOperand mem = i.MemoryOperand(&index);
-      __ StoreTrustedPointerField(i.InputOrZeroRegister(index), mem);
+      __ StoreIndirectPointerField(i.InputOrZeroRegister(index), mem);
       break;
     }
     case kLoong64AtomicLoadDecompressTaggedSigned:
@@ -3026,23 +3027,30 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     }
     case kLoong64F64x2Splat: {
       CpuFeatureScope lsx_scope(masm(), LSX);
-      FPURegister input0 = i.InputDoubleRegister(0);
-      __ vreplve_d(i.OutputSimd128Register(), input0.toV(), zero_reg);
+      UseScratchRegisterScope temps(masm());
+      Register TmpReg = temps.Acquire();
+      __ Move(TmpReg, i.InputDoubleRegister(0));
+      __ vreplgr2vr_d(i.OutputSimd128Register(), TmpReg);
       break;
     }
     case kLoong64F64x2ExtractLane: {
       CpuFeatureScope lsx_scope(masm(), LSX);
-      FPURegister output = i.OutputDoubleRegister();
-      __ vreplvei_d(output.toV(), i.InputSimd128Register(0), i.InputInt8(1));
+      UseScratchRegisterScope temps(masm());
+      Register TmpReg = temps.Acquire();
+      __ vpickve2gr_d(TmpReg, i.InputSimd128Register(0), i.InputInt8(1));
+      __ Move(i.OutputDoubleRegister(), TmpReg);
       break;
     }
     case kLoong64F64x2ReplaceLane: {
       CpuFeatureScope lsx_scope(masm(), LSX);
       UseScratchRegisterScope temps(masm());
       Register TmpReg = temps.Acquire();
+      Simd128Register src = i.InputSimd128Register(0);
       Simd128Register dst = i.OutputSimd128Register();
-      DCHECK_EQ(dst, i.InputSimd128Register(0));
       __ Move(TmpReg, i.InputDoubleRegister(2));
+      if (dst != src) {
+        __ vaddi_du(dst, src, 0);
+      }
       __ vinsgr2vr_d(dst, TmpReg, i.InputInt8(1));
       break;
     }
@@ -3248,23 +3256,30 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     }
     case kLoong64F32x4Splat: {
       CpuFeatureScope lsx_scope(masm(), LSX);
-      FPURegister input0 = i.InputSingleRegister(0);
-      __ vreplve_w(i.OutputSimd128Register(), input0.toV(), zero_reg);
+      UseScratchRegisterScope temps(masm());
+      Register TmpReg = temps.Acquire();
+      __ FmoveLow(TmpReg, i.InputSingleRegister(0));
+      __ vreplgr2vr_w(i.OutputSimd128Register(), TmpReg);
       break;
     }
     case kLoong64F32x4ExtractLane: {
       CpuFeatureScope lsx_scope(masm(), LSX);
-      FPURegister output = i.OutputSingleRegister();
-      __ vreplvei_w(output.toV(), i.InputSimd128Register(0), i.InputInt8(1));
+      UseScratchRegisterScope temps(masm());
+      Register TmpReg = temps.Acquire();
+      __ vpickve2gr_wu(TmpReg, i.InputSimd128Register(0), i.InputInt8(1));
+      __ FmoveLow(i.OutputSingleRegister(), TmpReg);
       break;
     }
     case kLoong64F32x4ReplaceLane: {
       CpuFeatureScope lsx_scope(masm(), LSX);
-      Simd128Register dst = i.OutputSimd128Register();
       UseScratchRegisterScope temps(masm());
       Register TmpReg = temps.Acquire();
-      DCHECK_EQ(dst, i.InputSimd128Register(0));
-      __ movfr2gr_s(TmpReg, i.InputSingleRegister(2));
+      Simd128Register src = i.InputSimd128Register(0);
+      Simd128Register dst = i.OutputSimd128Register();
+      __ FmoveLow(TmpReg, i.InputSingleRegister(2));
+      if (dst != src) {
+        __ vaddi_wu(dst, src, 0);
+      }
       __ vinsgr2vr_w(dst, TmpReg, i.InputInt8(1));
       break;
     }
@@ -3387,8 +3402,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     }
     case kLoong64I64x2ReplaceLane: {
       CpuFeatureScope lsx_scope(masm(), LSX);
+      Simd128Register src = i.InputSimd128Register(0);
       Simd128Register dst = i.OutputSimd128Register();
-      DCHECK_EQ(dst, i.InputSimd128Register(0));
+      if (src != dst) {
+        __ vaddi_du(dst, src, 0);
+      }
       __ vinsgr2vr_d(dst, i.InputRegister(2), i.InputInt8(1));
       break;
     }
@@ -3557,8 +3575,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     }
     case kLoong64I32x4ReplaceLane: {
       CpuFeatureScope lsx_scope(masm(), LSX);
+      Simd128Register src = i.InputSimd128Register(0);
       Simd128Register dst = i.OutputSimd128Register();
-      DCHECK_EQ(dst, i.InputSimd128Register(0));
+      if (src != dst) {
+        __ vaddi_wu(dst, src, 0);
+      }
       __ vinsgr2vr_w(dst, i.InputRegister(2), i.InputInt8(1));
       break;
     }
@@ -3799,8 +3820,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     }
     case kLoong64I16x8ReplaceLane: {
       CpuFeatureScope lsx_scope(masm(), LSX);
+      Simd128Register src = i.InputSimd128Register(0);
       Simd128Register dst = i.OutputSimd128Register();
-      DCHECK_EQ(dst, i.InputSimd128Register(0));
+      if (src != dst) {
+        __ vaddi_hu(dst, src, 0);
+      }
       __ vinsgr2vr_h(dst, i.InputRegister(2), i.InputInt8(1));
       break;
     }
@@ -4027,8 +4051,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
     }
     case kLoong64I8x16ReplaceLane: {
       CpuFeatureScope lsx_scope(masm(), LSX);
+      Simd128Register src = i.InputSimd128Register(0);
       Simd128Register dst = i.OutputSimd128Register();
-      DCHECK_EQ(dst, i.InputSimd128Register(0));
+      if (src != dst) {
+        __ vaddi_bu(dst, src, 0);
+      }
       __ vinsgr2vr_b(dst, i.InputRegister(2), i.InputInt8(1));
       break;
     }
@@ -5023,42 +5050,43 @@ void CodeGenerator::FinishFrame(Frame* frame) {
 }
 
 void CodeGenerator::AssembleConstructFrame() {
-  DCHECK(frame_access_state()->has_frame());
   auto call_descriptor = linkage()->GetIncomingDescriptor();
 
-  if (call_descriptor->IsCFunctionCall()) {
+  if (frame_access_state()->has_frame()) {
+    if (call_descriptor->IsCFunctionCall()) {
 #if V8_ENABLE_WEBASSEMBLY
-    if (info()->GetOutputStackFrameType() == StackFrame::C_WASM_ENTRY) {
-      __ StubPrologue(StackFrame::C_WASM_ENTRY);
-      // Reserve stack space for saving the c_entry_fp later.
-      __ Sub_d(sp, sp, Operand(kSystemPointerSize));
+      if (info()->GetOutputStackFrameType() == StackFrame::C_WASM_ENTRY) {
+        __ StubPrologue(StackFrame::C_WASM_ENTRY);
+        // Reserve stack space for saving the c_entry_fp later.
+        __ Sub_d(sp, sp, Operand(kSystemPointerSize));
 #else
-    // For balance.
-    if (false) {
+      // For balance.
+      if (false) {
 #endif  // V8_ENABLE_WEBASSEMBLY
+      } else {
+        __ Push(ra, fp);
+        __ mov(fp, sp);
+      }
+    } else if (call_descriptor->IsJSFunctionCall()) {
+      __ Prologue();
     } else {
-      __ Push(ra, fp);
-      __ mov(fp, sp);
-    }
-  } else if (call_descriptor->IsJSFunctionCall()) {
-    __ Prologue();
-  } else {
-    __ StubPrologue(info()->GetOutputStackFrameType());
+      __ StubPrologue(info()->GetOutputStackFrameType());
 #if V8_ENABLE_WEBASSEMBLY
-    if (call_descriptor->IsAnyWasmFunctionCall() ||
-        call_descriptor->IsWasmImportWrapper() ||
-        call_descriptor->IsWasmCapiFunction()) {
-      // For import wrappers and C-API functions, this stack slot is only used
-      // for printing stack traces in V8. Also, it holds a WasmImportData
-      // instead of the trusted instance data, which is taken care of in the
-      // frames accessors.
-      __ Push(kWasmImplicitArgRegister);
-    }
-    if (call_descriptor->IsWasmCapiFunction()) {
-      // Reserve space for saving the PC later.
-      __ Sub_d(sp, sp, Operand(kSystemPointerSize));
-    }
+      if (call_descriptor->IsAnyWasmFunctionCall() ||
+          call_descriptor->IsWasmImportWrapper() ||
+          call_descriptor->IsWasmCapiFunction()) {
+        // For import wrappers and C-API functions, this stack slot is only used
+        // for printing stack traces in V8. Also, it holds a WasmImportData
+        // instead of the trusted instance data, which is taken care of in the
+        // frames accessors.
+        __ Push(kWasmImplicitArgRegister);
+      }
+      if (call_descriptor->IsWasmCapiFunction()) {
+        // Reserve space for saving the PC later.
+        __ Sub_d(sp, sp, Operand(kSystemPointerSize));
+      }
 #endif  // V8_ENABLE_WEBASSEMBLY
+    }
   }
 
   int required_slots =
@@ -5090,88 +5118,72 @@ void CodeGenerator::AssembleConstructFrame() {
   const RegList saves = call_descriptor->CalleeSavedRegisters();
   const DoubleRegList saves_fpu = call_descriptor->CalleeSavedFPRegisters();
 
+  if (required_slots > 0) {
+    DCHECK(frame_access_state()->has_frame());
 #if V8_ENABLE_WEBASSEMBLY
-  const bool is_js_to_wasm = code_kind() == CodeKind::JS_TO_WASM_FUNCTION;
-  DCHECK_GE(required_slots, 0);
-  size_t stack_space =
-      static_cast<size_t>(required_slots) * kSystemPointerSize +
-      GetStackCheckOffset();
-  if (is_js_to_wasm || (info()->IsWasm() && stack_space > 4 * KB)) {
-    // For WebAssembly functions with big frames we have to do the stack
-    // overflow check before we allocate the frame slots. Otherwise we may not
-    // have enough space on the stack to call the runtime for the stack
-    // overflow.
-    // For compiled JS-to-Wasm wrappers, we unconditionally emit a stack check
-    // here because they are entered directly from JavaScript without an
-    // Ignition bytecode stack check, and may be invoked near stack exhaustion.
-    Label done;
+    int32_t stack_space =
+        required_slots * kSystemPointerSize + GetStackCheckOffset();
+    if (info()->IsWasm() && stack_space > 4 * KB) {
+      // For WebAssembly functions with big frames we have to do the stack
+      // overflow check before we construct the frame. Otherwise we may not
+      // have enough space on the stack to call the runtime for the stack
+      // overflow.
+      Label done;
 
-    // If the frame is bigger than the stack, we throw the stack overflow
-    // exception unconditionally. Thereby we can avoid the integer overflow
-    // check in the condition code.
-    if (stack_space < static_cast<size_t>(v8_flags.stack_size) * KB) {
-      UseScratchRegisterScope temps(masm());
-      Register stack_limit = temps.Acquire();
-      __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
-      if (stack_space > 0) {
+      // If the frame is bigger than the stack, we throw the stack overflow
+      // exception unconditionally. Thereby we can avoid the integer overflow
+      // check in the condition code.
+      if (stack_space < v8_flags.stack_size * KB) {
+        UseScratchRegisterScope temps(masm());
+        Register stack_limit = temps.Acquire();
+        __ LoadStackLimit(stack_limit, StackLimitKind::kRealStackLimit);
         __ Add_d(stack_limit, stack_limit, Operand(stack_space));
+        __ Branch(&done, uge, sp, Operand(stack_limit));
       }
-      __ Branch(&done, uge, sp, Operand(stack_limit));
-    }
 
-    if (is_js_to_wasm) {
-      __ CallRuntime(Runtime::kThrowStackOverflow);
-      // RecordSafepointWithoutTaggedSlots is safe here because no tagged spill
-      // slots or parameters have been allocated on the stack frame yet.
-      RecordSafepointWithoutTaggedSlots();
-      __ AssertUnreachable(AbortReason::kUnexpectedReturnFromThrow);
-    } else if (v8_flags.wasm_growable_stacks) {
-      RegList regs_to_save;
-      regs_to_save.set(WasmHandleStackOverflowDescriptor::GapRegister());
-      regs_to_save.set(
-          WasmHandleStackOverflowDescriptor::FrameBaseRegister());
-      regs_to_save.set(
-          WasmHandleStackOverflowDescriptor::ParameterSlotsSizeRegister());
+      if (v8_flags.wasm_growable_stacks) {
+        RegList regs_to_save;
+        regs_to_save.set(WasmHandleStackOverflowDescriptor::GapRegister());
+        regs_to_save.set(
+            WasmHandleStackOverflowDescriptor::FrameBaseRegister());
 
-      for (auto reg : wasm::kGpParamRegisters) regs_to_save.set(reg);
-      __ MultiPush(regs_to_save);
-      DoubleRegList fp_regs_to_save;
-      for (auto reg : wasm::kFpParamRegisters) fp_regs_to_save.set(reg);
-      __ MultiPushFPUOrLSX(fp_regs_to_save);
-      __ li(WasmHandleStackOverflowDescriptor::GapRegister(), stack_space);
-      __ Add_d(WasmHandleStackOverflowDescriptor::FrameBaseRegister(), fp,
-               Operand((call_descriptor->ParameterSlotCount() +
-                        call_descriptor->ReturnSlotCount()) *
-                           kSystemPointerSize +
-                       CommonFrameConstants::kFixedFrameSizeAboveFp));
-      __ li(WasmHandleStackOverflowDescriptor::ParameterSlotsSizeRegister(),
-            call_descriptor->ParameterSlotCount() * kSystemPointerSize);
-      __ Call(static_cast<Address>(Builtin::kWasmHandleStackOverflow),
-              RelocInfo::WASM_STUB_CALL);
-      // If the call successfully grew the stack, we don't expect it to have
-      // allocated any heap objects or otherwise triggered any GC.
-      // If it was not able to grow the stack, it may have triggered a GC when
-      // allocating the stack overflow exception object, but the call did not
-      // return in this case.
-      // So either way, we can just ignore any references and record an empty
-      // safepoint here.
-      RecordSafepointWithoutTaggedSlots();
-      __ MultiPopFPUOrLSX(fp_regs_to_save);
-      __ MultiPop(regs_to_save);
-    } else {
-      __ Call(static_cast<intptr_t>(Builtin::kWasmStackOverflow),
-              RelocInfo::WASM_STUB_CALL);
-      // The call does not return, hence we can ignore any references and just
-      // define an empty safepoint.
-      RecordSafepointWithoutTaggedSlots();
-      if (v8_flags.debug_code) {
-        __ stop();
+        for (auto reg : wasm::kGpParamRegisters) regs_to_save.set(reg);
+        __ MultiPush(regs_to_save);
+        DoubleRegList fp_regs_to_save;
+        for (auto reg : wasm::kFpParamRegisters) fp_regs_to_save.set(reg);
+        __ MultiPushFPUOrLSX(fp_regs_to_save);
+        __ li(WasmHandleStackOverflowDescriptor::GapRegister(), stack_space);
+        __ Add_d(
+            WasmHandleStackOverflowDescriptor::FrameBaseRegister(), fp,
+            Operand(call_descriptor->ParameterSlotCount() * kSystemPointerSize +
+                    CommonFrameConstants::kFixedFrameSizeAboveFp));
+        __ Call(static_cast<Address>(Builtin::kWasmHandleStackOverflow),
+                RelocInfo::WASM_STUB_CALL);
+        // If the call successfully grew the stack, we don't expect it to have
+        // allocated any heap objects or otherwise triggered any GC.
+        // If it was not able to grow the stack, it may have triggered a GC when
+        // allocating the stack overflow exception object, but the call did not
+        // return in this case.
+        // So either way, we can just ignore any references and record an empty
+        // safepoint here.
+        RecordSafepointWithoutTaggedSlots();
+        __ MultiPopFPUOrLSX(fp_regs_to_save);
+        __ MultiPop(regs_to_save);
+      } else {
+        __ Call(static_cast<intptr_t>(Builtin::kWasmStackOverflow),
+                RelocInfo::WASM_STUB_CALL);
+        // The call does not return, hence we can ignore any references and just
+        // define an empty safepoint.
+        RecordSafepointWithoutTaggedSlots();
+        if (v8_flags.debug_code) {
+          __ stop();
+        }
       }
-    }
 
-    __ bind(&done);
-  }
+      __ bind(&done);
+    }
 #endif  // V8_ENABLE_WEBASSEMBLY
+  }
 
   const int returns = frame()->GetReturnSlotCount();
 
@@ -5243,6 +5255,38 @@ void CodeGenerator::AssembleReturn(InstructionOperand* additional_pop_count) {
                 Operand(static_cast<int64_t>(0)));
     }
   }
+
+#if V8_ENABLE_WEBASSEMBLY
+  if (call_descriptor->IsAnyWasmFunctionCall() &&
+      v8_flags.wasm_growable_stacks) {
+    Label done;
+    {
+      UseScratchRegisterScope temps{masm()};
+      Register scratch = temps.Acquire();
+      __ Ld_d(scratch, MemOperand(fp, TypedFrameConstants::kFrameTypeOffset));
+      __ BranchShort(
+          &done, ne, scratch,
+          Operand(StackFrame::TypeToMarker(StackFrame::WASM_SEGMENT_START)));
+    }
+    RegList regs_to_save;
+    for (auto reg : wasm::kGpReturnRegisters) regs_to_save.set(reg);
+    __ MultiPush(regs_to_save);
+    DoubleRegList fp_regs_to_save;
+    for (auto reg : wasm::kFpReturnRegisters) fp_regs_to_save.set(reg);
+    __ MultiPushFPUOrLSX(fp_regs_to_save);
+    __ li(kCArgRegs[0], ExternalReference::isolate_address());
+    {
+      UseScratchRegisterScope temps{masm()};
+      Register scratch = temps.Acquire();
+      __ PrepareCallCFunction(1, scratch);
+    }
+    __ CallCFunction(ExternalReference::wasm_shrink_stack(), 1);
+    __ mov(fp, kReturnRegister0);
+    __ MultiPopFPUOrLSX(fp_regs_to_save);
+    __ MultiPop(regs_to_save);
+    __ bind(&done);
+  }
+#endif  // V8_ENABLE_WEBASSEMBLY
 
   // Functions with JS linkage have at least one parameter (the receiver).
   // If {parameter_slots} == 0, it means it is a builtin with

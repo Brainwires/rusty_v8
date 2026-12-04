@@ -16,7 +16,7 @@
 
 #else // overlay mode
 
-#include "hdr/poll_overlay.h"
+#include <poll.h>
 
 #endif // LIBC_FULL_BUILD
 

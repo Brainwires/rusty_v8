@@ -11,8 +11,6 @@
 #include <stdarg.h>
 #include <stdlib.h>
 
-#include <array>
-#include <bit>
 #include <cmath>
 
 #include "src/base/bits.h"
@@ -205,10 +203,10 @@ void ArmDebugger::Debug() {
       disasm::NameConverter converter;
       disasm::Disassembler dasm(converter);
       // use a reasonably large buffer
-      std::array<char, 256> buffer;
+      v8::base::EmbeddedVector<char, 256> buffer;
       dasm.InstructionDecode(buffer,
                              reinterpret_cast<uint8_t*>(sim_->get_pc()));
-      PrintF("  0x%08x  %s\n", sim_->get_pc(), buffer.data());
+      PrintF("  0x%08x  %s\n", sim_->get_pc(), buffer.begin());
       last_pc = sim_->get_pc();
     }
     ArrayUniquePtr<char> line(ReadLine("sim> "));
@@ -379,7 +377,7 @@ bool ArmDebugger::ExecDebugCommand(ArrayUniquePtr<char> line_ptr) {
     disasm::NameConverter converter;
     disasm::Disassembler dasm(converter);
     // use a reasonably large buffer
-    std::array<char, 256> buffer;
+    v8::base::EmbeddedVector<char, 256> buffer;
 
     uint8_t* prev = nullptr;
     uint8_t* cur = nullptr;
@@ -420,7 +418,7 @@ bool ArmDebugger::ExecDebugCommand(ArrayUniquePtr<char> line_ptr) {
       prev = cur;
       cur += dasm.InstructionDecode(buffer, cur);
       PrintF("  0x%08" V8PRIxPTR "  %s\n", reinterpret_cast<intptr_t>(prev),
-             buffer.data());
+             buffer.begin());
     }
   } else if (strcmp(cmd, "gdb") == 0) {
     PrintF("relinquishing control to gdb\n");
@@ -5675,7 +5673,7 @@ void Simulator::DecodeAdvancedSIMDDataProcessing(Instruction* instr) {
       int imm3H_L = imm3H << 1 | l;
       int imm7 = instr->Bits(21, 16);
       imm7 += (l << 6);
-      int size = std::bit_floor<uint32_t>(imm7);
+      int size = base::bits::RoundDownToPowerOfTwo32(imm7);
       NeonSize ns =
           static_cast<NeonSize>(base::bits::WhichPowerOfTwo(size >> 3));
 
@@ -6255,10 +6253,10 @@ void Simulator::InstructionDecode(Instruction* instr) {
     disasm::NameConverter converter;
     disasm::Disassembler dasm(converter);
     // use a reasonably large buffer
-    std::array<char, 256> buffer;
+    v8::base::EmbeddedVector<char, 256> buffer;
     dasm.InstructionDecode(buffer, reinterpret_cast<uint8_t*>(instr));
     PrintF("  0x%08" V8PRIxPTR "  %s\n", reinterpret_cast<intptr_t>(instr),
-           buffer.data());
+           buffer.begin());
   }
   if (instr->ConditionField() == kSpecialCondition) {
     DecodeSpecialCondition(instr);

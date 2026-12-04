@@ -331,32 +331,33 @@ constexpr RegList WriteBarrierDescriptor::ComputeSavedRegisters(
 }
 
 // static
-constexpr auto TrustedPointerWriteBarrierDescriptor::registers() {
+constexpr auto IndirectPointerWriteBarrierDescriptor::registers() {
   return WriteBarrierDescriptor::registers();
 }
 // static
-constexpr Register TrustedPointerWriteBarrierDescriptor::ObjectRegister() {
+constexpr Register IndirectPointerWriteBarrierDescriptor::ObjectRegister() {
   return std::get<kObject>(registers());
 }
 // static
-constexpr Register TrustedPointerWriteBarrierDescriptor::SlotAddressRegister() {
+constexpr Register
+IndirectPointerWriteBarrierDescriptor::SlotAddressRegister() {
   return std::get<kSlotAddress>(registers());
 }
 // static
 constexpr Register
-TrustedPointerWriteBarrierDescriptor::TrustedPointerTagRegister() {
-  return std::get<kTrustedPointerTag>(registers());
+IndirectPointerWriteBarrierDescriptor::IndirectPointerTagRegister() {
+  return std::get<kIndirectPointerTag>(registers());
 }
 
 // static
-constexpr RegList TrustedPointerWriteBarrierDescriptor::ComputeSavedRegisters(
+constexpr RegList IndirectPointerWriteBarrierDescriptor::ComputeSavedRegisters(
     Register object, Register slot_address) {
   DCHECK(!AreAliased(object, slot_address));
   // This write barrier behaves identical to the generic one, except that it
   // passes one additional parameter.
   RegList saved_registers =
       WriteBarrierDescriptor::ComputeSavedRegisters(object, slot_address);
-  saved_registers.set(TrustedPointerTagRegister());
+  saved_registers.set(IndirectPointerTagRegister());
   return saved_registers;
 }
 
@@ -629,12 +630,6 @@ constexpr auto GetIteratorStackParameterDescriptor::registers() {
 }
 
 // static
-constexpr auto
-ProxyGetPropertyTrapResultLazyDeoptContinuationDescriptor::registers() {
-  return RegisterArray();
-}
-
-// static
 constexpr auto ForOfNextResultDeoptContinuationDescriptor::registers() {
   return RegisterArray();
 }
@@ -825,11 +820,6 @@ WasmHandleStackOverflowDescriptor::FrameBaseRegister() {
 
 constexpr inline Register WasmHandleStackOverflowDescriptor::GapRegister() {
   return std::get<kGap>(registers());
-}
-
-constexpr inline Register
-WasmHandleStackOverflowDescriptor::ParameterSlotsSizeRegister() {
-  return std::get<kParameterSlotsSize>(registers());
 }
 
 constexpr auto WasmToJSWrapperDescriptor::registers() {

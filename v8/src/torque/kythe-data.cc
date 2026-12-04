@@ -60,8 +60,7 @@ kythe_entity_t KytheData::AddFunctionDefinition(Callable* callable) {
   auto ident_pos = callable->IdentifierPosition();
   kythe_entity_t callable_id = that->consumer_->AddDefinition(
       KytheConsumer::Kind::Function, callable->ExternalName(),
-      MakeKythePosition(ident_pos), callable->IsExternal(),
-      callable->ReadableName());
+      MakeKythePosition(ident_pos));
   that->callables_.insert(it, std::make_pair(callable, callable_id));
   return callable_id;
 }

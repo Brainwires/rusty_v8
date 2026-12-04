@@ -114,7 +114,7 @@ class ObjectStartBitmapVerifier final
     return true;
   }
 
-  ObjectStartBitmap* bitmap_ = nullptr;
+  PlatformAwareObjectStartBitmap* bitmap_ = nullptr;
   HeapObjectHeader* prev_ = nullptr;
 };
 
@@ -352,7 +352,7 @@ typename FinalizationBuilder::ResultType SweepNormalPage(
   constexpr auto kAtomicAccess = AccessMode::kAtomic;
   FinalizationBuilder builder(*page, page_allocator);
 
-  ObjectStartBitmap& bitmap = page->object_start_bitmap();
+  PlatformAwareObjectStartBitmap& bitmap = page->object_start_bitmap();
 
   size_t live_bytes = 0;
 

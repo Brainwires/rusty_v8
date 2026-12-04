@@ -124,7 +124,6 @@ macro IntToDecimalString(x: int32): String {
 }
 
 macro IntToString(x: int32, radix: uint32): String {
-  dcheck(radix >= 2 && radix <= 36);
   if constexpr (Is64()) {
     dcheck(radix != 10);  // Use IntToDecimalString otherwise.
   }
@@ -188,24 +187,15 @@ transitioning javascript builtin NumberPrototypeToString(
   // 3. Else if radix is undefined, let radixNumber be 10.
   // 4. Else, let radixNumber be ? ToInteger(radix).
   const radix: JSAny = arguments[0];
-  let radixInt32: int32;
-  try {
-    // Valid radices [2, 36] always fit in a Smi, where ToInteger_Inline
-    // should canonicalize incoming in-range Numbers to Smi.
-    radixInt32 = radix == Undefined ?
-        10 :
-        SmiToInt32(Cast<Smi>(ToInteger_Inline(radix)) otherwise RangeError);
+  const radixNumber: Number = radix == Undefined ? 10 : ToInteger_Inline(radix);
 
-    // 5. If radixNumber < 2 or radixNumber > 36, throw a RangeError exception.
-    if (radixInt32 < 2 || radixInt32 > 36) {
-      goto RangeError;
-    }
-  } label RangeError deferred {
+  // 5. If radixNumber < 2 or radixNumber > 36, throw a RangeError exception.
+  if (radixNumber < 2 || radixNumber > 36) {
     ThrowRangeError(MessageTemplate::kToRadixFormatRange);
   }
 
   // 6. If radixNumber = 10, return ! ToString(x).
-  if (radixInt32 == 10) {
+  if (radixNumber == 10) {
     return NumberToString(x);
   }
 
@@ -213,7 +203,8 @@ transitioning javascript builtin NumberPrototypeToString(
   //    value using the radix specified by radixNumber.
 
   if (TaggedIsSmi(x)) {
-    return IntToString(Convert<int32>(x), Unsigned(radixInt32));
+    return IntToString(
+        Convert<int32>(x), Unsigned(Convert<int32>(radixNumber)));
   }
 
   if (x == -0) {
@@ -226,7 +217,7 @@ transitioning javascript builtin NumberPrototypeToString(
     return MinusInfinityStringConstant();
   }
 
-  return runtime::DoubleToStringWithRadix(x, SmiFromInt32(radixInt32));
+  return runtime::DoubleToStringWithRadix(x, radixNumber);
 }
 
 // https://tc39.es/ecma262/#sec-number.isfinite

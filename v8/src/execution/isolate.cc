@@ -28,6 +28,7 @@
 #include "src/api/api-inl.h"
 #include "src/ast/ast-value-factory.h"
 #include "src/ast/scopes.h"
+#include "src/base/fpu.h"
 #include "src/base/iterator.h"
 #include "src/base/logging.h"
 #include "src/base/platform/mutex.h"
@@ -874,6 +875,8 @@ StackTraceFailureMessage::StackTraceFailureMessage(
   }
 }
 
+bool NoExtension(const v8::FunctionCallbackInfo<v8::Value>&) { return false; }
+
 namespace {
 
 bool IsBuiltinFunction(Isolate* isolate, Tagged<HeapObject> object,
@@ -1406,9 +1409,7 @@ void CaptureAsyncStackTrace(Isolate* isolate, DirectHandle<JSPromise> promise,
     } else if (DirectHandle<WasmSuspenderObject> suspender;
                TryGetWasmSuspender(isolate, reaction->fulfill_handler())
                    .ToHandle(&suspender)) {
-      SBXCHECK_NE(suspender->stack(), nullptr);
-      SBXCHECK_EQ(suspender->stack()->jmpbuf()->state,
-                  wasm::JumpBuffer::Suspended);
+      DCHECK_NOT_NULL(suspender->stack());
       for (StackFrameIterator it(isolate, suspender->stack()); !it.done();
            it.Advance()) {
         StackFrame* frame = it.frame();
@@ -1588,6 +1589,7 @@ void VisitStack(Isolate* isolate, Visitor* visitor,
 #if V8_ENABLE_WEBASSEMBLY
       case StackFrame::STUB:
       case StackFrame::WASM:
+      case StackFrame::WASM_SEGMENT_START:
 #if V8_ENABLE_DRUMBRAKE
       case StackFrame::WASM_INTERPRETER_ENTRY:
 #endif  // V8_ENABLE_DRUMBRAKE
@@ -1633,10 +1635,7 @@ void VisitStack_ForCallSiteBuilder(Isolate* isolate, CallSiteBuilder* visitor) {
                 CallSiteInfo::kIsDeferredBaselineFrame)) {
           return;
         }
-        // Visibility (incl. security origin) is tracked by skipped_prev_frame_
-        // in AppendDeferredFrame; count this frame as appended so the caller's
-        // inlined construct stub can still flag it.
-        skipped_last_frame = false;
+        skipped_last_frame = true;
         break;
       case StackFrame::API_CALLBACK_EXIT:
       case StackFrame::API_CONSTRUCT_EXIT:
@@ -1650,6 +1649,7 @@ void VisitStack_ForCallSiteBuilder(Isolate* isolate, CallSiteBuilder* visitor) {
 #if V8_ENABLE_WEBASSEMBLY
       case StackFrame::STUB:
       case StackFrame::WASM:
+      case StackFrame::WASM_SEGMENT_START:
 #if V8_ENABLE_DRUMBRAKE
       case StackFrame::WASM_INTERPRETER_ENTRY:
 #endif  // V8_ENABLE_DRUMBRAKE
@@ -2078,9 +2078,7 @@ class CurrentScriptIdsAndContextsStackVisitor {
       Tagged<Object> maybe_script =
           Cast<SharedFunctionInfo>(maybe_sfi)->script();
       if (!IsScript(maybe_script)) break;
-      Tagged<Script> eval_from_script = Cast<Script>(maybe_script);
-      if (!eval_from_script->IsUserJavaScript()) break;
-      cur = eval_from_script;
+      cur = Cast<Script>(maybe_script);
     }
     return cur->id();
   }
@@ -2130,9 +2128,7 @@ class CurrentScriptDataStackVisitor {
       Tagged<Object> maybe_script =
           Cast<SharedFunctionInfo>(maybe_sfi)->script();
       if (!IsScript(maybe_script)) break;
-      Tagged<Script> eval_from_script = Cast<Script>(maybe_script);
-      if (!eval_from_script->IsUserJavaScript()) break;
-      cur = eval_from_script;
+      cur = Cast<Script>(maybe_script);
     }
     return cur->id();
   }
@@ -2529,7 +2525,7 @@ Tagged<Object> Isolate::StackOverflow() {
 #endif
 
   if (v8_flags.correctness_fuzzer_suppressions) {
-    base::FatalNoSecurityImpact("Aborting on stack overflow");
+    FATAL("Aborting on stack overflow");
   }
 
 #if USE_SIMULATOR
@@ -2935,9 +2931,9 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
             active_stack, parent, kNullAddress, kNullAddress, kNullAddress);
         if (suspender->has_parent() && parent == suspender->parent()->stack()) {
           // Exception escapes the current suspender, unwind to the parent.
-          DCHECK_NULL(suspender->stack());
+          // Clear the external stack pointer to avoid a UAF.
+          suspender->set_stack(this, nullptr);
           suspender = suspender->parent();
-          suspender->set_stack(nullptr);
         }
         RetireWasmStack(active_stack);
         active_stack = parent;
@@ -3132,7 +3128,8 @@ Tagged<Object> Isolate::UnwindAndFindHandler() {
       } break;
 #endif  // V8_ENABLE_DRUMBRAKE
 
-      case StackFrame::WASM: {
+      case StackFrame::WASM:
+      case StackFrame::WASM_SEGMENT_START: {
         if (!is_catchable_by_wasm(exception)) break;
 
         WasmFrame* wasm_frame = static_cast<WasmFrame*>(frame);
@@ -4005,9 +4002,9 @@ PromiseMethod GetPromiseMethod(
   auto str = Cast<String>(object);
   if (str->Equals(ReadOnlyRoots(isolate).then_string())) {
     return kThen;
-  } else if (str->IsEqualTo("catch")) {
+  } else if (str->IsEqualTo(base::StaticCharVector("catch"))) {
     return kCatch;
-  } else if (str->IsEqualTo("finally")) {
+  } else if (str->IsEqualTo(base::StaticCharVector("finally"))) {
     return kFinally;
   } else {
     return kInvalid;
@@ -4543,21 +4540,17 @@ void Isolate::IterateRegistersAndStackOfSimulator(
 #if V8_ENABLE_WEBASSEMBLY
 bool Isolate::IsOnCentralStack(Address addr) {
   auto stack = SimulatorStack::GetCentralStackView(this);
-  Address stack_base = reinterpret_cast<Address>(stack.end());
-  if (addr > stack_base) return false;
   Address stack_top = reinterpret_cast<Address>(stack.begin());
-  if (stack_top < addr) return true;
 #if !USE_SIMULATOR
-  // V8's stack limit is a conservative estimate.
-  // Try to use the real stack limit now to avoid false negatives.
-  // This is a slow operation on some configurations, so only use this as a
-  // fallback.
+  // Try to use the stack limit reported by the system instead of V8's own
+  // conservative limit to avoid false positives.
   Address real_stack_top = base::Stack::GetReservedStackLimit();
-  if (real_stack_top != kNullAddress && real_stack_top < addr) {
-    return true;
+  if (real_stack_top) {
+    stack_top = real_stack_top;
   }
 #endif
-  return false;
+  Address stack_base = reinterpret_cast<Address>(stack.end());
+  return stack_top < addr && addr <= stack_base;
 }
 
 bool Isolate::IsOnCentralStack() {
@@ -5697,6 +5690,7 @@ void Isolate::NotifyExceptionPropagationCallback() {
 #if V8_ENABLE_WEBASSEMBLY
     case StackFrame::WASM:
     case StackFrame::WASM_EXIT:
+    case StackFrame::WASM_SEGMENT_START:
       // No more info.
       return;
 #endif  // V8_ENABLE_WEBASSEMBLY
@@ -5987,7 +5981,7 @@ bool Isolate::InitWithSnapshot(SnapshotData* startup_snapshot_data,
 namespace {
 static std::string ToHexString(uintptr_t address) {
   std::stringstream stream_address;
-  stream_address << "0x" << std::hex << address << std::dec;
+  stream_address << "0x" << std::hex << address;
   return stream_address.str();
 }
 }  // namespace
@@ -6233,6 +6227,8 @@ bool Isolate::Init(SnapshotData* startup_snapshot_data,
   CHECK_IMPLIES(is_shared_space_isolate(), V8_CAN_CREATE_SHARED_HEAP_BOOL);
 
   force_slow_path_ = v8_flags.force_slow_path;
+
+  flush_denormals_ = base::FPU::GetFlushDenormals();
 
   has_fatal_error_ = false;
 
@@ -6664,9 +6660,29 @@ bool Isolate::Init(SnapshotData* startup_snapshot_data,
     }
   }
 
-  // A read-only heap deserialized from a snapshot was already protected when
-  // it was set up. One created from scratch only has its holes now.
-  if (create_heap_objects) read_only_heap()->DecommitGuardRegions(this);
+#ifdef V8_ENABLE_WEBASSEMBLY
+#if V8_STATIC_ROOTS_BOOL
+  // Protect the payload of wasm null.
+  if (!page_allocator()->DecommitPages(
+          reinterpret_cast<void*>(factory()->wasm_null()->address()),
+          WasmNull::kSize)) {
+    V8::FatalProcessOutOfMemory(this, "decommitting WasmNull payload");
+  }
+#endif  // V8_STATIC_ROOTS_BOOL
+#endif  // V8_ENABLE_WEBASSEMBLY
+
+  if (v8_flags.unmap_holes) {
+// Protect the payload of each hole.
+#define UNMAP_HOLE(CamelName, snake_name, _)                                  \
+  if (!page_allocator()->DecommitPages(                                       \
+          reinterpret_cast<void*>(&factory()->snake_name()->payload_),        \
+          Hole::kPayloadSize)) {                                              \
+    V8::FatalProcessOutOfMemory(this, "decommitting " #CamelName " payload"); \
+  }
+
+    HOLE_LIST(UNMAP_HOLE)
+#undef UNMAP_HOLE
+  }
 
   // Isolate initialization allocates long living objects that should be
   // pretenured to old space.
@@ -7274,6 +7290,7 @@ void Isolate::WasmInitJSPIFeature() {
     HandleScope scope(this);
     DirectHandle<WasmSuspenderObject> suspender =
         factory()->NewWasmSuspenderObject();
+    suspender->set_stack(this, wasm_stacks()[0].get());
     isolate_data_.set_active_suspender(*suspender);
   }
 }
@@ -8188,16 +8205,8 @@ const std::string& Isolate::DefaultLocale() {
   return default_locale_;
 }
 
-void Isolate::set_default_locale(const std::string& locale) {
-  DCHECK_EQ(default_locale_.length(), 0);
-  default_locale_ = locale;
-  isolate_data_.default_locale_may_require_special_case_mapping_ =
-      Intl::LocaleRequiresSpecialCaseMapping(default_locale_);
-}
-
 void Isolate::ResetDefaultLocale() {
   default_locale_.clear();
-  isolate_data_.default_locale_may_require_special_case_mapping_ = true;
   clear_cached_icu_objects();
   // We inline fast paths assuming certain locales. Since this path is rarely
   // taken, we deoptimize everything to keep things simple.

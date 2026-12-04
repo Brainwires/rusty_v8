@@ -46,6 +46,7 @@ enum class DeoptimizationLiteralKind : uint8_t {
   kNumber,
   kSignedBigInt64,
   kUnsignedBigInt64,
+  kHoleNaN,
   kInvalid,
 
   // These kinds are used by Wasm only (as unoptimized JS doesn't have these
@@ -85,6 +86,12 @@ class DeoptimizationLiteral {
   explicit DeoptimizationLiteral(Tagged<Smi> smi)
       : kind_(DeoptimizationLiteralKind::kWasmI31Ref), int32_(smi.value()) {}
 
+  static DeoptimizationLiteral HoleNaN() {
+    DeoptimizationLiteral literal;
+    literal.kind_ = DeoptimizationLiteralKind::kHoleNaN;
+    return literal;
+  }
+
   bool IsObject(IndirectHandle<Object> object) const {
     return kind_ == DeoptimizationLiteralKind::kObject &&
            object_.equals(object);
@@ -107,6 +114,8 @@ class DeoptimizationLiteral {
         return int64_ == other.int64_;
       case DeoptimizationLiteralKind::kUnsignedBigInt64:
         return uint64_ == other.uint64_;
+      case DeoptimizationLiteralKind::kHoleNaN:
+        return other.kind() == DeoptimizationLiteralKind::kHoleNaN;
       case DeoptimizationLiteralKind::kInvalid:
         return true;
       case DeoptimizationLiteralKind::kWasmFloat32:
@@ -117,8 +126,7 @@ class DeoptimizationLiteral {
     UNREACHABLE();
   }
 
-  template <typename IsolateT>
-  DirectHandle<Object> Reify(IsolateT* isolate) const;
+  DirectHandle<Object> Reify(Isolate* isolate) const;
 
 #if V8_ENABLE_WEBASSEMBLY
   Float64 GetFloat64() const {

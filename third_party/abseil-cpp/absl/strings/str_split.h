@@ -96,7 +96,7 @@ ABSL_NAMESPACE_BEGIN
 // function:
 //
 //   struct SimpleDelimiter {
-//     char c_;
+//     const char c_;
 //     explicit SimpleDelimiter(char c) : c_(c) {}
 //     absl::string_view Find(absl::string_view text, size_t pos) {
 //       auto found = text.find(c_, pos);
@@ -206,7 +206,7 @@ class ByAnyChar {
   absl::string_view Find(absl::string_view text, size_t pos) const;
 
  private:
-  std::string delimiters_;
+  const std::string delimiters_;
 };
 
 // ByLength
@@ -237,7 +237,7 @@ class ByLength {
   absl::string_view Find(absl::string_view text, size_t pos) const;
 
  private:
-  ptrdiff_t length_;
+  const ptrdiff_t length_;
 };
 
 namespace strings_internal {
@@ -291,7 +291,7 @@ class MaxSplitsImpl {
 
  private:
   Delimiter delimiter_;
-  int limit_;
+  const int limit_;
   int count_;
 };
 

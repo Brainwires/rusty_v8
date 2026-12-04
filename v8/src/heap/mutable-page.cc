@@ -261,7 +261,9 @@ int MutablePage::ComputeFreeListsLength() {
   int length = 0;
   for (int cat = kFirstCategory; cat <= owner()->free_list()->last_category();
        cat++) {
-    length += categories_[cat].FreeListLength();
+    if (categories_[cat] != nullptr) {
+      length += categories_[cat]->FreeListLength();
+    }
   }
   return length;
 }

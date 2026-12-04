@@ -7,9 +7,8 @@
 #include <algorithm>
 #include <memory>
 
-#include "src/base/container-utils.h"
+#include "src/base/fpu.h"
 #include "src/base/logging.h"
-#include "src/base/numerics/safe_conversions.h"
 #include "src/base/platform/elapsed-timer.h"
 #include "src/base/platform/platform.h"
 #include "src/baseline/baseline-batch-compiler.h"
@@ -18,7 +17,7 @@
 #include "src/handles/maybe-handles.h"
 #include "src/handles/persistent-handles.h"
 #include "src/heap/heap-inl.h"
-#include "src/heap/parked-scope-inl.h"
+#include "src/heap/parked-scope.h"
 #include "src/logging/counters-scopes.h"
 #include "src/logging/log.h"
 #include "src/logging/runtime-call-stats-scope.h"
@@ -27,8 +26,6 @@
 #include "src/objects/slots.h"
 #include "src/objects/string-inl.h"
 #include "src/objects/visitors.h"
-#include "src/sandbox/check.h"
-#include "src/sandbox/sandbox.h"
 #include "src/snapshot/object-deserializer.h"
 #include "src/snapshot/snapshot-utils.h"
 #include "src/snapshot/snapshot.h"
@@ -51,8 +48,7 @@ AlignedCachedData::AlignedCachedData(const uint8_t* data, int length)
 
 CodeSerializer::CodeSerializer(Isolate* isolate, SourceHash source_hash)
     : Serializer(isolate, Snapshot::kDefaultSerializerFlags),
-      source_hash_(source_hash),
-      trusted_serializer_(isolate, this) {}
+      source_hash_(source_hash) {}
 
 // static
 ScriptCompiler::CachedData* CodeSerializer::Serialize(
@@ -113,101 +109,35 @@ AlignedCachedData* CodeSerializer::SerializeSharedFunctionInfo(
   VisitRootPointer(Root::kHandleScope, nullptr,
                    FullObjectSlot(info.location()));
   SerializeDeferredObjects();
-  trusted_serializer_.SerializeExports();
-  trusted_serializer_.FinishSection();
-  FinishSection();
+  Pad();
 
-  SerializedCodeData data(Payload(),
-                          trusted_serializer_.ExternalReferencesPayload(),
-                          trusted_serializer_.Payload(), this);
+  SerializedCodeData data(sink_.data(), this);
 
   return data.GetScriptData();
 }
 
-// The untrusted section can only reach exposed trusted objects, and exports
-// all of them. Which trusted objects a code cache may contain is decided by
-// SERIALIZABLE_TRUSTED_OBJECT_MAP_ROOT_LIST (see Serializer::PutRoot).
-bool CodeSerializer::SerializeTrustedExport(Tagged<HeapObject> obj) {
-  if (!V8_ENABLE_SANDBOX_BOOL || !IsExposedTrustedObject(obj)) return false;
-  if (v8_flags.trace_serializer) {
-    PrintF(" Encoding trusted export reference to: ");
-    ShortPrint(obj);
-    PrintF("\n");
-  }
-  sink_.Put(kTrustedExportRef, "TrustedExportRef");
-  sink_.PutUint30(trusted_serializer_.Export(obj), "TrustedExportIndex");
-  return true;
-}
-
-// The untrusted section must not contain external pointers or their tags, so
-// it refers to them by index into a table in the trusted section.
-bool CodeSerializer::SerializeTrustedExternalReference(
-    ExternalReferenceEncoder::Value reference, ExternalPointerTag tag) {
-  // The tag is read from the external pointer table entry that an in-sandbox
-  // object refers to, so it can be the tag of any entry.
-  SBXCHECK(base::contains(kSerializableExternalPointerTags, tag));
-  sink_.Put(kTrustedExternalRef, "TrustedExternalRef");
-  sink_.PutUint30(trusted_serializer_.AddExternalReference(reference, tag),
-                  "TrustedExternalRefIndex");
-  return true;
-}
-
 void CodeSerializer::SerializeObjectImpl(Handle<HeapObject> obj,
                                          SlotType slot_type) {
-  // NOTE(mmarchini): If we try to serialize an InterpreterData our process
-  // will crash since it stores a code object. Instead, we serialize the
-  // bytecode array stored within the InterpreterData, which is the important
-  // information. On deserialization we'll create our code objects again, if
-  // --interpreted-frames-native-stack is on. See v8:9122 for more context
-  if (V8_UNLIKELY(isolate()->interpreted_frames_native_stack()) &&
-      IsInterpreterData(*obj)) {
-    SBXCHECK(OutsideSandbox(obj->address()));
-    obj =
-        handle(TrustedCast<InterpreterData>(*obj)->bytecode_array(), isolate());
-  }
-
+  ReadOnlyRoots roots(isolate());
   InstanceType instance_type;
   {
     DisallowGarbageCollection no_gc;
     Tagged<HeapObject> raw = *obj;
-    if (SerializeTrustedExport(raw)) return;
+    if (SerializeHotObject(raw)) return;
     if (SerializeRoot(raw)) return;
-    if (SerializeReadOnlyObjectReference(raw, &sink_)) return;
     if (SerializeBackReference(raw)) return;
-    DCHECK(!trusted_serializer_.ReferenceMapContains(obj));
+    if (SerializeReadOnlyObjectReference(raw, &sink_)) return;
 
     instance_type = raw->map()->instance_type();
     CHECK(!InstanceTypeChecker::IsInstructionStream(instance_type));
   }
 
-  // Past this point we should not see any (context-specific) maps anymore.
-  CHECK(!InstanceTypeChecker::IsMap(instance_type));
-  // There should be no references to the global object embedded.
-  CHECK(!InstanceTypeChecker::IsJSGlobalProxy(instance_type) &&
-        !InstanceTypeChecker::IsJSGlobalObject(instance_type));
-  // Embedded FixedArrays that need rehashing must support rehashing.
-  CHECK_IMPLIES(obj->NeedsRehashing(), obj->CanBeRehashed());
-  // We expect no instantiated function objects or contexts.
-  CHECK(!InstanceTypeChecker::IsJSFunction(instance_type) &&
-        !InstanceTypeChecker::IsContext(instance_type));
-
-  SerializeGeneric(obj, slot_type);
-}
-
-void CodeSerializer::SerializeDeferredObject(Handle<HeapObject> obj) {
-  SerializeGeneric(obj, SlotType::kAnySlot);
-}
-
-void CodeSerializer::SerializeGeneric(Handle<HeapObject> heap_object,
-                                      SlotType slot_type) {
-  ReadOnlyRoots roots(isolate());
-  InstanceType instance_type = heap_object->map()->instance_type();
   if (InstanceTypeChecker::IsScript(instance_type)) {
     DirectHandle<FixedArray> host_options;
     DirectHandle<UnionOf<Smi, Symbol, Undefined>> context_data;
     {
       DisallowGarbageCollection no_gc;
-      Tagged<Script> script_obj = Cast<Script>(*heap_object);
+      Tagged<Script> script_obj = Cast<Script>(*obj);
       DCHECK(!script_obj->has_eval_origin());
       // We want to differentiate between undefined and uninitialized_symbol for
       // context_data for now. It is hack to allow debugging for scripts that
@@ -226,13 +156,10 @@ void CodeSerializer::SerializeGeneric(Handle<HeapObject> heap_object,
           direct_handle(script_obj->host_defined_options(), isolate());
       script_obj->set_host_defined_options(roots.empty_fixed_array());
     }
-    {
-      ObjectSerializer serializer(this, heap_object, &sink_);
-      serializer.Serialize(slot_type);
-    }
+    SerializeGeneric(obj, slot_type);
     {
       DisallowGarbageCollection no_gc;
-      Tagged<Script> script_obj = Cast<Script>(*heap_object);
+      Tagged<Script> script_obj = Cast<Script>(*obj);
       script_obj->set_host_defined_options(*host_options);
       script_obj->set_context_data(*context_data);
     }
@@ -243,7 +170,7 @@ void CodeSerializer::SerializeGeneric(Handle<HeapObject> heap_object,
     bool restore_bytecode = false;
     {
       DisallowGarbageCollection no_gc;
-      Tagged<SharedFunctionInfo> sfi = Cast<SharedFunctionInfo>(*heap_object);
+      Tagged<SharedFunctionInfo> sfi = Cast<SharedFunctionInfo>(*obj);
       DCHECK(!sfi->IsApiFunction());
 
       if (auto maybe_debug_info = sfi->TryGetDebugInfo(isolate())) {
@@ -263,12 +190,9 @@ void CodeSerializer::SerializeGeneric(Handle<HeapObject> heap_object,
         }
       }
     }
-    {
-      ObjectSerializer serializer(this, heap_object, &sink_);
-      serializer.Serialize(slot_type);
-    }
+    SerializeGeneric(obj, slot_type);
     DisallowGarbageCollection no_gc;
-    Tagged<SharedFunctionInfo> sfi = Cast<SharedFunctionInfo>(*heap_object);
+    Tagged<SharedFunctionInfo> sfi = Cast<SharedFunctionInfo>(*obj);
     if (restore_bytecode) {
       sfi->SetActiveBytecodeArray(debug_info->debug_bytecode_array(),
                                   isolate());
@@ -278,12 +202,30 @@ void CodeSerializer::SerializeGeneric(Handle<HeapObject> heap_object,
       sfi->set_cached_tiering_decision(cached_tiering_decision);
     }
     return;
+  } else if (InstanceTypeChecker::IsUncompiledDataWithoutPreparseDataWithJob(
+                 instance_type)) {
+    Handle<UncompiledDataWithoutPreparseDataWithJob> data =
+        TrustedCast<UncompiledDataWithoutPreparseDataWithJob>(obj);
+    Address job = data->job();
+    data->set_job(kNullAddress);
+    SerializeGeneric(data, slot_type);
+    data->set_job(job);
+    return;
+  } else if (InstanceTypeChecker::IsUncompiledDataWithPreparseDataAndJob(
+                 instance_type)) {
+    Handle<UncompiledDataWithPreparseDataAndJob> data =
+        TrustedCast<UncompiledDataWithPreparseDataAndJob>(obj);
+    Address job = data->job();
+    data->set_job(kNullAddress);
+    SerializeGeneric(data, slot_type);
+    data->set_job(job);
+    return;
   } else if (InstanceTypeChecker::IsScopeInfo(instance_type)) {
     // TODO(ishell): define a dedicated instance type for DependentCode and
     // serialize DependentCode objects as an empty_dependent_code instead
     // of customizing ScopeInfo serialization.
     static_assert(DEPENDENT_CODE_TYPE == WEAK_ARRAY_LIST_TYPE);
-    Handle<ScopeInfo> scope_info = Cast<ScopeInfo>(heap_object);
+    Handle<ScopeInfo> scope_info = Cast<ScopeInfo>(obj);
     DirectHandle<DependentCode> dependent_code;
     bool restore_dependent_code = false;
     if (scope_info->SloppyEvalCanExtendVars()) {
@@ -298,16 +240,40 @@ void CodeSerializer::SerializeGeneric(Handle<HeapObject> heap_object,
         scope_info->set_dependent_code(empty_dependent_code);
       }
     }
-    {
-      ObjectSerializer serializer(this, scope_info, &sink_);
-      serializer.Serialize(slot_type);
-    }
+    SerializeGeneric(scope_info, slot_type);
     if (restore_dependent_code) {
       scope_info->set_dependent_code(*dependent_code);
     }
     return;
   }
 
+  // NOTE(mmarchini): If we try to serialize an InterpreterData our process
+  // will crash since it stores a code object. Instead, we serialize the
+  // bytecode array stored within the InterpreterData, which is the important
+  // information. On deserialization we'll create our code objects again, if
+  // --interpreted-frames-native-stack is on. See v8:9122 for more context
+  if (V8_UNLIKELY(isolate()->interpreted_frames_native_stack()) &&
+      IsInterpreterData(*obj)) {
+    obj =
+        handle(TrustedCast<InterpreterData>(*obj)->bytecode_array(), isolate());
+  }
+
+  // Past this point we should not see any (context-specific) maps anymore.
+  CHECK(!InstanceTypeChecker::IsMap(instance_type));
+  // There should be no references to the global object embedded.
+  CHECK(!InstanceTypeChecker::IsJSGlobalProxy(instance_type) &&
+        !InstanceTypeChecker::IsJSGlobalObject(instance_type));
+  // Embedded FixedArrays that need rehashing must support rehashing.
+  CHECK_IMPLIES(obj->NeedsRehashing(), obj->CanBeRehashed());
+  // We expect no instantiated function objects or contexts.
+  CHECK(!InstanceTypeChecker::IsJSFunction(instance_type) &&
+        !InstanceTypeChecker::IsContext(instance_type));
+
+  SerializeGeneric(obj, slot_type);
+}
+
+void CodeSerializer::SerializeGeneric(Handle<HeapObject> heap_object,
+                                      SlotType slot_type) {
   // Object has not yet been serialized.  Serialize it here.
   ObjectSerializer serializer(this, heap_object, &sink_);
   serializer.Serialize(slot_type);
@@ -366,16 +332,17 @@ void CreateInterpreterDataForDeserializedCode(
   }
 }
 
-class StressOffThreadDeserializeThread final : public ParkingThread {
+class StressOffThreadDeserializeThread final : public base::Thread {
  public:
   explicit StressOffThreadDeserializeThread(Isolate* isolate,
                                             AlignedCachedData* cached_data)
-      : ParkingThread(
+      : Thread(
             base::Thread::Options("StressOffThreadDeserializeThread", 2 * MB)),
         isolate_(isolate),
         cached_data_(cached_data) {}
 
   void Run() final {
+    base::FlushDenormalsScope denormals_scope(isolate_->flush_denormals());
     LocalIsolate local_isolate(isolate_, ThreadKind::kBackground);
     UnparkedScope unparked_scope(&local_isolate);
     LocalHandleScope handle_scope(&local_isolate);
@@ -514,7 +481,7 @@ MaybeDirectHandle<SharedFunctionInfo> CodeSerializer::Deserialize(
   if (v8_flags.stress_background_compile) {
     StressOffThreadDeserializeThread thread(isolate, cached_data);
     CHECK(thread.Start());
-    thread.ParkedJoin(isolate->main_thread_local_isolate());
+    thread.Join();
     return thread.Finalize(isolate, source, script_details);
     // TODO(leszeks): Compare off-thread deserialized data to on-thread.
   }
@@ -765,21 +732,13 @@ CodeSerializer::FinishOffThreadDeserialize(
   return scope.CloseAndEscape(result);
 }
 
-SerializedCodeData::SerializedCodeData(
-    const std::vector<uint8_t>* untrusted_payload,
-    const std::vector<uint8_t>* external_references_payload,
-    const std::vector<uint8_t>* trusted_payload, const CodeSerializer* cs) {
+SerializedCodeData::SerializedCodeData(const std::vector<uint8_t>* payload,
+                                       const CodeSerializer* cs) {
   DisallowGarbageCollection no_gc;
 
-  size_t trusted_length =
-      external_references_payload->size() + trusted_payload->size();
-  size_t payload_length = trusted_length + untrusted_payload->size();
-
   // Calculate sizes.
-  uint32_t size = base::checked_cast<uint32_t>(kHeaderSize + payload_length);
-  CHECK_LE(size, kMaxInt);
+  uint32_t size = kHeaderSize + static_cast<uint32_t>(payload->size());
   DCHECK(IsAligned(size, kPointerAlignment));
-  DCHECK(IsAligned(trusted_length, kPointerAlignment));
 
   // Allocate backing store and create result data.
   AllocateData(size);
@@ -795,10 +754,7 @@ SerializedCodeData::SerializedCodeData(
   SetHeaderValue(kReadOnlySnapshotChecksumOffset,
                  Snapshot::ExtractReadOnlySnapshotChecksum(
                      cs->isolate()->snapshot_blob()));
-  SetHeaderValue(kPayloadLengthOffset,
-                 base::checked_cast<uint32_t>(payload_length));
-  SetHeaderValue(kTrustedPayloadLengthOffset,
-                 base::checked_cast<uint32_t>(trusted_length));
+  SetHeaderValue(kPayloadLengthOffset, static_cast<uint32_t>(payload->size()));
 
   // Zero out any padding in the header.
   static_assert(kUnalignedHeaderSize <= kHeaderSize);
@@ -806,12 +762,8 @@ SerializedCodeData::SerializedCodeData(
               0);
 
   // Copy serialized data.
-  CopyBytes(data_ + kHeaderSize, external_references_payload->data(),
-            external_references_payload->size());
-  CopyBytes(data_ + kHeaderSize + external_references_payload->size(),
-            trusted_payload->data(), trusted_payload->size());
-  CopyBytes(data_ + kHeaderSize + trusted_length, untrusted_payload->data(),
-            untrusted_payload->size());
+  CopyBytes(data_ + kHeaderSize, payload->data(),
+            static_cast<size_t>(payload->size()));
   uint32_t checksum =
       v8_flags.verify_snapshot_checksum ? Checksum(ChecksummedContent()) : 0;
   SetHeaderValue(kChecksumOffset, checksum);
@@ -876,9 +828,6 @@ SerializedCodeSanityCheckResult SerializedCodeData::SanityCheckWithoutSource(
   if (payload_length > max_payload_length) {
     return SerializedCodeSanityCheckResult::kLengthMismatch;
   }
-  if (GetHeaderValue(kTrustedPayloadLengthOffset) > payload_length) {
-    return SerializedCodeSanityCheckResult::kLengthMismatch;
-  }
   if (v8_flags.verify_snapshot_checksum) {
     uint32_t checksum = GetHeaderValue(kChecksumOffset);
     if (Checksum(ChecksummedContent()) != checksum) {
@@ -902,10 +851,14 @@ void HashString(LITE_SHA256_CTX* ctx, Isolate* isolate,
                 DirectHandle<String> string) {
   string = String::Flatten(isolate, string);
   DisallowGarbageCollection no_gc;
-  uint32_t length = string->length();
-  SHA256_update(ctx, &length, sizeof(length));
   SharedStringAccessGuardIfNeeded access_guard(isolate);
   String::FlatContent flat = string->GetFlatContent(no_gc, access_guard);
+  using LengthField = base::BitField<uint32_t, 0, 31>;
+  static_assert(String::kMaxLength <= LengthField::kMax);
+  using IsOneByteField = LengthField::Next<bool, 1>;
+  uint32_t header = LengthField::encode(string->length()) |
+                    IsOneByteField::encode(flat.IsOneByte());
+  SHA256_update(ctx, &header, sizeof(header));
   if (flat.IsOneByte()) {
     base::Vector<const uint8_t> chars = flat.ToOneByteVector();
     SHA256_update(ctx, chars.begin(), chars.length());
@@ -978,19 +931,11 @@ AlignedCachedData* SerializedCodeData::GetScriptData() {
   return result;
 }
 
-base::Vector<const uint8_t> SerializedCodeData::UntrustedPayload() const {
-  uint32_t trusted_length = GetHeaderValue(kTrustedPayloadLengthOffset);
-  const uint8_t* payload = data_ + kHeaderSize + trusted_length;
-  DCHECK(IsAligned(reinterpret_cast<intptr_t>(payload), kPointerAlignment));
-  uint32_t length = GetHeaderValue(kPayloadLengthOffset) - trusted_length;
-  DCHECK_EQ(data_ + size_, payload + length);
-  return base::Vector<const uint8_t>(payload, length);
-}
-
-base::Vector<const uint8_t> SerializedCodeData::TrustedPayload() const {
+base::Vector<const uint8_t> SerializedCodeData::Payload() const {
   const uint8_t* payload = data_ + kHeaderSize;
   DCHECK(IsAligned(reinterpret_cast<intptr_t>(payload), kPointerAlignment));
-  uint32_t length = GetHeaderValue(kTrustedPayloadLengthOffset);
+  int length = GetHeaderValue(kPayloadLengthOffset);
+  DCHECK_EQ(data_ + size_, payload + length);
   return base::Vector<const uint8_t>(payload, length);
 }
 

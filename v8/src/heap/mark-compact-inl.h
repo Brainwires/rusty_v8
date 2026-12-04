@@ -41,11 +41,10 @@ void MarkCompactCollector::MarkRootObject(
     DCHECK_EQ(root, Root::kStackRoots);
     MemoryChunk* chunk = MemoryChunk::FromHeapObject(obj);
     auto* page = SbxCast<MutablePage>(chunk->Metadata());
-    if (page->is_evacuation_candidate()) {
+    if (chunk->IsEvacuationCandidate()) {
       DCHECK(!chunk->InYoungGeneration());
       ReportAbortedEvacuationCandidateDueToFlags(SbxCast<NormalPage>(page));
-    } else if (page->owner_identity() == NEW_SPACE) {
-      DCHECK(!page->is_large());
+    } else if (chunk->InYoungGeneration() && !chunk->IsLargePage()) {
       DCHECK(chunk->IsToPage());
       if (!page->is_quarantined()) {
         page->set_is_quarantined(true);

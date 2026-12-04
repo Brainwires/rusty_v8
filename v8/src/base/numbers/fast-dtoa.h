@@ -5,9 +5,7 @@
 #ifndef V8_BASE_NUMBERS_FAST_DTOA_H_
 #define V8_BASE_NUMBERS_FAST_DTOA_H_
 
-#include <span>
-
-#include "src/base/base-export.h"
+#include "src/base/vector.h"
 
 namespace v8 {
 namespace base {
@@ -53,7 +51,7 @@ const int kFastDtoaMaximalLength = 17;
 //     false.
 // For both modes the buffer must be large enough to hold the result.
 V8_BASE_EXPORT bool FastDtoa(double d, FastDtoaMode mode, int requested_digits,
-                             std::span<char> buffer, int* length,
+                             Vector<char> buffer, int* length,
                              int* decimal_point);
 
 }  // namespace base

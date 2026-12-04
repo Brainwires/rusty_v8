@@ -280,19 +280,6 @@ using CountingRawPtrUnprotectedInRelease =
 static_assert(std::is_same_v<CountingRawPtrUnprotectedInRelease<int>::Impl,
                              RawPtrCountingImpl>);
 
-template <typename T>
-using CountingRawPtrUnprotectedInReleaseForPerformance =
-    raw_ptr<T,
-            base::RawPtrTraits::kUseCountingImplForTest |
-                base::RawPtrTraits::kAllowPtrArithmetic |
-                base::RawPtrTraits::kIsUnprotectedInReleaseForPerformance>;
-
-// Ensure that the `kUseCountingImplForTest` flag selects the test impl even in
-// the presence of `kIsUnprotectedInReleaseForPerformance`.
-static_assert(
-    std::is_same_v<CountingRawPtrUnprotectedInReleaseForPerformance<int>::Impl,
-                   RawPtrCountingImpl>);
-
 struct MyStruct {
   int x;
 };
@@ -1715,12 +1702,10 @@ TEST_F(BackupRefPtrTest, Basic) {
   EXPECT_EQ(*raw_ptr1, *wrapped_ptr1);
 
   allocator_.root()->Free(raw_ptr1);
-#if PA_BUILDFLAG(EXPENSIVE_DCHECKS_ARE_ON) || \
-    PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SLOW_CHECKS)
+#if DCHECK_IS_ON() || PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SLOW_CHECKS)
   // In debug builds, the use-after-free should be caught immediately.
   EXPECT_DEATH_IF_SUPPORTED(g_volatile_int_to_ignore = *wrapped_ptr1, "");
-#else   // PA_BUILDFLAG(EXPENSIVE_DCHECKS_ARE_ON) ||
-        // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SLOW_CHECKS)
+#else   // DCHECK_IS_ON() || PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SLOW_CHECKS)
   // The allocation should be poisoned since there's a raw_ptr alive.
   EXPECT_NE(*wrapped_ptr1, 42);
 
@@ -1736,8 +1721,7 @@ TEST_F(BackupRefPtrTest, Basic) {
   EXPECT_EQ(partition_alloc::UntagPtr(raw_ptr1),
             partition_alloc::UntagPtr(raw_ptr3));
   allocator_.root()->Free(raw_ptr3);
-#endif  // PA_BUILDFLAG(EXPENSIVE_DCHECKS_ARE_ON) ||
-        // PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SLOW_CHECKS)
+#endif  // DCHECK_IS_ON() || PA_BUILDFLAG(ENABLE_BACKUP_REF_PTR_SLOW_CHECKS)
 }
 
 TEST_F(BackupRefPtrTest, ZeroSized) {

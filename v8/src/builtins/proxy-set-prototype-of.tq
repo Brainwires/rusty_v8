@@ -39,7 +39,8 @@ transitioning builtin ProxySetPrototypeOf(
     // 9. If booleanTrapResult is false, return false.
     if (!ToBoolean(trapResult)) {
       if (doThrow == True) {
-        ThrowTypeError(MessageTemplate::kProxyTrapReturnedFalsish, kTrapName);
+        ThrowTypeError(
+            MessageTemplate::kProxyTrapReturnedFalsishFor, kTrapName);
       }
       return False;
     }

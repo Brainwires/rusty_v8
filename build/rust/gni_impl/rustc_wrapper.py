@@ -10,6 +10,7 @@ import pathlib
 import subprocess
 import shlex
 import os
+import pathlib
 import signal
 import sys
 import re
@@ -232,10 +233,10 @@ def verify_inputs(depline, sources, abs_build_root):
     return False
 
 
-def PrepareRustEnvForExecution(env: dict[str, str]) -> None:
-    """Converts values stored in the `env` dictionary to absolute paths,
+def PrepareRustEnvForExecution(env):
+    """Converts values stored in the `env` dictionary to absolute paths, and
     merges in system environment variables (with target-specific variables
-    taking precedence), and prepends the active Python directory to PATH."""
+    taking precedence)."""
     for k, v in env.items():
         # Paths need to be relative at gn/ninja level (for compatibility with
         # distributed builds), but it's okay to use absolute paths below gn/ninja
@@ -252,9 +253,6 @@ def PrepareRustEnvForExecution(env: dict[str, str]) -> None:
     # Merge in os.environ. Keys already in env take precedence over os.environ.
     for k, v in os.environ.items():
         env.setdefault(k, v)
-
-    python_dir = os.path.dirname(os.path.abspath(sys.executable))
-    env['PATH'] = python_dir + os.pathsep + env.get('PATH', os.defpath)
 
 
 def _SaveRustEnvAndFlags(path, rustenv, rustflags):
@@ -295,7 +293,7 @@ def HandleReturnCode(completed_process, rustc_env_and_flags=None):
         signal_code = -return_code
         try:
             signal_name = signal.Signals(signal_code).name
-        except:  # noqa: E722
+        except:
             signal_name = "<unrecognized signal>"
         print(
             f'ERROR: `{process_name}` was terminated by '
@@ -325,16 +323,16 @@ def _RecommendApplyFixesScript(tool, rustc_env_and_flags):
     rel_build_dir = os.path.relpath(os.getcwd(), source_root)
 
     print(
-        "NOTE: To apply machine-applicable fix suggestions (if any), run:",
+        f"NOTE: To apply machine-applicable fix suggestions (if any), run:",
         file=sys.stderr,
         end='',
     )
-    print(" build/rust/apply_fixes.py", file=sys.stderr, end='')
+    print(f" build/rust/apply_fixes.py", file=sys.stderr, end='')
     print(f" {rel_build_dir}", file=sys.stderr, end='')
     print(f" {os.path.basename(tool)} {rustc_env_and_flags}", file=sys.stderr)
 
 
-def ExpandNestedRustStyleRspFiles(rsp_args):
+def _ExpandNestedRustStyleRspFiles(rsp_args):
     # `rustc` doesn't support using `@<file.rsp>` from **inside** `@another.rsp`.
     # And things like `@cargo_flags.rs` (see build script handling inside
     # `cargo_crate.gni`) may end up in `rustflags`.  And since `rustflags` are
@@ -381,7 +379,7 @@ def main():
     # issues on the bots.
     try:
         sources_separator = remaining_args.index("SOURCES", rustenv_separator)
-    except:  # noqa: E722
+    except:
         sources_separator = None
     rustc_args = remaining_args[:ldflags_separator]
     ldflags = remaining_args[ldflags_separator + 1 : rustenv_separator]
@@ -393,7 +391,7 @@ def main():
     rustc_args.extend(["-Clink-arg=%s" % arg for arg in ldflags])
 
     with open(args.rsp) as rspfile:
-        rsp_args = [l.rstrip() for l in rspfile.read().split(' ') if l.rstrip()]  # noqa: E741
+        rsp_args = [l.rstrip() for l in rspfile.read().split(' ') if l.rstrip()]
 
     sources_separator = rsp_args.index("SOURCES")
     sources = set(rsp_args[sources_separator + 1 :])
@@ -411,7 +409,7 @@ def main():
             remove_lib_suffix_from_extern_args(arg) for arg in rustc_args
         ]
     rsp_args = [remove_gn_escaping_from_rsp_args(arg) for arg in rsp_args]
-    rsp_args = ExpandNestedRustStyleRspFiles(rsp_args)
+    rsp_args = _ExpandNestedRustStyleRspFiles(rsp_args)
     out_rsp = str(args.rsp) + ".rust"
     with open(out_rsp, 'w') as rspfile:
         # rustc needs the rsp file to be separated by newlines. Note that GN

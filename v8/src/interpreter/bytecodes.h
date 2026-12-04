@@ -859,10 +859,12 @@ class V8_EXPORT_PRIVATE Bytecodes final : public AllStatic {
   }
 
   // Return true if |bytecode| is a jump without effects,
-  // e.g. any jump excluding JumpLoop due to having an implicit
+  // e.g. any jump excluding those that include type coercion like
+  // JumpIfToBooleanTrue/False, and JumpLoop due to having an implicit
   // StackCheck.
   static constexpr bool IsJumpWithoutEffects(Bytecode bytecode) {
-    return IsJump(bytecode) && bytecode != Bytecode::kJumpLoop;
+    return IsJump(bytecode) && bytecode != Bytecode::kJumpLoop &&
+           !IsJumpIfToBoolean(bytecode);
   }
 
   // Returns true if the bytecode is a switch.

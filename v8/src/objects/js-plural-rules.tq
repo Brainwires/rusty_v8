@@ -14,5 +14,7 @@ bitfield struct JSPluralRulesFlags extends uint31 {
 extern class JSPluralRules extends JSObject {
   locale: String;
   flags: SmiTagged<JSPluralRulesFlags>;
-  internal: CppGCManagedBase;  // CppGCManaged<PluralRulesInternal>
+  icu_plural_rules: Foreign;  // Managed<icu::PluralRules>
+  icu_number_formatter:
+      Foreign;  // Managed<icu::number::LocalizedNumberFormatter>
 }

@@ -208,7 +208,7 @@ TNode<UintPtrT> SharedArrayBufferBuiltinsAssembler::ValidateAtomicAccess(
   Unreachable();
 
   BIND(&range_error);
-  ThrowRangeError(context, MessageTemplate::kInvalidAtomicAccessIndex, index);
+  ThrowRangeError(context, MessageTemplate::kInvalidAtomicAccessIndex);
 
   // 6. Return accessIndex.
   BIND(&done);

@@ -14,7 +14,7 @@
 
 #else
 
-#include "hdr/sys_socket_overlay.h"
+#include <sys/socket.h>
 
 #endif // LIBC_FULL_BUILD
 

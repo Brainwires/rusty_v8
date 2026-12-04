@@ -21,12 +21,12 @@ PartitionRoot& InternalAllocatorRoot() {
 
 // static
 void* InternalPartitionAllocated::operator new(size_t count) {
-  return InternalAllocatorRoot().Alloc<kInternalAllocFlags>(count);
+  return InternalAllocatorRoot().Alloc<AllocFlags::kNoHooks>(count);
 }
 // static
 void* InternalPartitionAllocated::operator new(size_t count,
                                                std::align_val_t alignment) {
-  return InternalAllocatorRoot().AlignedAlloc<kInternalAllocFlags>(
+  return InternalAllocatorRoot().AlignedAlloc<AllocFlags::kNoHooks>(
       static_cast<size_t>(alignment), count);
 }
 // static

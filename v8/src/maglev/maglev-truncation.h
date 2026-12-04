@@ -244,7 +244,11 @@ class PropagateTruncationProcessor {
   static int64_t GetMaxExactInputValue(Opcode user_opcode, ValueNode* node) {
     node = UnwrapForTruncation(node);
     if (auto constant = node->TryCast<Float64Constant>()) {
-      return GetMaxExactValueOfRange(constant->GetStaticRange());
+      double value = std::abs(constant->value().get_scalar());
+      if (!(value <= static_cast<double>(kMaxExactlyRepresentableValue))) {
+        return kMaxSaturatedValue;
+      }
+      return static_cast<int64_t>(std::ceil(value));
     }
     // A multiply this pass truncates keeps only the low 32 bits of a product
     // that its own safe integer check bounds by 2^53, so charge the product.
@@ -522,12 +526,12 @@ class TruncationProcessor {
   }
 
   void ProcessFloat64SpeculateSafeAdd(Float64SpeculateSafeAdd* node) {
-    if (!node->can_truncate_to_int32()) {
+    if (!node->can_truncate_to_int32() || IsUnsafeIntConstant(node, 0) ||
+        IsUnsafeIntConstant(node, 1)) {
       // Don't truncate this node.
       node->OverwriteWith<Float64Add>();
       return;
     }
-    DCHECK(!IsUnsafeIntConstant(node, 0) && !IsUnsafeIntConstant(node, 1));
     if (node->range().IsSafeInt()) {
       // Non-speculating truncation.
       ProcessFloat64BinaryOp<Int32Add>(node);
@@ -548,8 +552,9 @@ class TruncationProcessor {
     node->OverwriteWith<Int32Add>();
   }
 
-  template <typename NodeT, typename InputNodeT>
-  void ProcessFloat64BinaryOp(InputNodeT* node) {
+  template <typename NodeT>
+
+  void ProcessFloat64BinaryOp(ValueNode* node) {
     if (!node->can_truncate_to_int32()) return;
 
     switch (NonInt32InputCount(node)) {
@@ -559,20 +564,14 @@ class TruncationProcessor {
         TRACE_TRUNCATION("truncating "
                          << PrintNodeBrief{node} << " to "
                          << OpcodeToString(Node::opcode_of<NodeT>));
-        node->template OverwriteWith<NodeT>();
+        node->OverwriteWith<NodeT>();
         break;
       case 1:
         // Convert nodes back to float64 and don't truncate.
         ConvertInputsToFloat64(node);
-        [[fallthrough]];
+        break;
       case 2:
-        // Don't truncate. Either a direct input (case 1) or a transitive
-        // descendant of a Float64 input that hit case 1 (case 2) may have been
-        // truncated to Int32, shifting its value by multiples of 2^32 and
-        // invalidating the pre-truncation range cached on this node during
-        // graph building. Since at least one input is not Int32, the new static
-        // range would be wider than Int32 anyway, so reset it.
-        node->set_range(Range::All());
+        // Don't truncate.
         break;
       default:
         UNREACHABLE();

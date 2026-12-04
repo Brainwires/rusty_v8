@@ -24,7 +24,8 @@ class JSTrampolineAssembler : public CodeStubAssembler {
   template <typename Function>
   void TieringBuiltinImpl(const Function& Impl);
 
-  TNode<Uint16T> LoadIncomingParameterCount();
+
+  void CompileLazy(TNode<JSFunction> function, TNode<Context> context);
 };
 
 }  // namespace v8::internal

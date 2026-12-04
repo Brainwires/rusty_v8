@@ -135,7 +135,6 @@ namespace internal {
   V(NewHeapNumber)                                              \
   V(NoContext)                                                  \
   V(OnStackReplacement)                                         \
-  V(ProxyGetPropertyTrapResultLazyDeoptContinuation)            \
   V(RegExpTrampoline)                                           \
   V(RestartFrameTrampoline)                                     \
   V(ResumeGenerator)                                            \
@@ -177,7 +176,7 @@ namespace internal {
   V(WasmSuspend)                                                \
   V(WasmHandleStackOverflow)                                    \
   V(WriteBarrier)                                               \
-  V(TrustedPointerWriteBarrier)                                 \
+  V(IndirectPointerWriteBarrier)                                \
   SELECT_TSA_LEVEL(IGNORE_BUILTIN, V, IGNORE_BUILTIN, ToString) \
   IF_TSAN(V, TSANLoad)                                          \
   IF_TSAN(V, TSANStore)                                         \
@@ -886,17 +885,14 @@ class WasmHandleStackOverflowDescriptor
  public:
   INTERNAL_DESCRIPTOR()
   SANDBOXING_MODE(kSandboxed)
-  DEFINE_PARAMETERS_NO_CONTEXT(kFrameBase, kGap, kParameterSlotsSize)
-  DEFINE_RESULT_AND_PARAMETER_TYPES(
-      MachineType::AnyTagged(),  // result
-      MachineType::Pointer(),    // kFrameBase
-      MachineType::Uint32(),     // kGap
-      MachineType::IntPtr())     // kParameterSlotsSize
+  DEFINE_PARAMETERS_NO_CONTEXT(kFrameBase, kGap)
+  DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::AnyTagged(),  // result
+                                    MachineType::Pointer(),    // kFrameBase
+                                    MachineType::Uint32())     // kGap
   DECLARE_DESCRIPTOR(WasmHandleStackOverflowDescriptor)
 
   static constexpr inline Register FrameBaseRegister();
   static constexpr inline Register GapRegister();
-  static constexpr inline Register ParameterSlotsSizeRegister();
 };
 
 class AllocateDescriptor
@@ -1705,26 +1701,26 @@ class WriteBarrierDescriptor final
 };
 
 // Write barriers for indirect pointer field writes require one additional
-// parameter (the TrustedPointerTag associated with the stored field).
+// parameter (the IndirectPointerTag associated with the stored field).
 // Otherwise, they are identical to the other write barriers.
-class TrustedPointerWriteBarrierDescriptor final
+class IndirectPointerWriteBarrierDescriptor final
     : public StaticCallInterfaceDescriptor<
-          TrustedPointerWriteBarrierDescriptor> {
+          IndirectPointerWriteBarrierDescriptor> {
  public:
   INTERNAL_DESCRIPTOR()
   SANDBOXING_MODE(kSandboxed)
-  DEFINE_PARAMETERS_NO_CONTEXT(kObject, kSlotAddress, kTrustedPointerTag)
+  DEFINE_PARAMETERS_NO_CONTEXT(kObject, kSlotAddress, kIndirectPointerTag)
   DEFINE_PARAMETER_TYPES(MachineType::TaggedPointer(),  // kObject
                          MachineType::Pointer(),        // kSlotAddress
-                         MachineType::Uint64())         // kTrustedPointerTag
+                         MachineType::Uint64())         // kIndirectPointerTag
 
-  DECLARE_DESCRIPTOR(TrustedPointerWriteBarrierDescriptor)
+  DECLARE_DESCRIPTOR(IndirectPointerWriteBarrierDescriptor)
   static constexpr auto registers();
   static constexpr bool kRestrictAllocatableRegisters = true;
   static constexpr bool kCalleeSaveRegisters = true;
   static constexpr inline Register ObjectRegister();
   static constexpr inline Register SlotAddressRegister();
-  static constexpr inline Register TrustedPointerTagRegister();
+  static constexpr inline Register IndirectPointerTagRegister();
   static constexpr inline RegList ComputeSavedRegisters(
       Register object, Register slot_address = no_reg);
 #if DEBUG
@@ -1753,10 +1749,8 @@ class TSANLoadDescriptor final
  public:
   INTERNAL_DESCRIPTOR()
   SANDBOXING_MODE(kSandboxed)
-  DEFINE_PARAMETERS_NO_CONTEXT(kAddress, kSharedBase, kInvokeTsanAcquire)
-  DEFINE_PARAMETER_TYPES(MachineType::Pointer(),    // kAddress
-                         MachineType::AnyTagged(),  // kBase
-                         MachineType::Int32())      // kInvokeTsanAcquire
+  DEFINE_PARAMETERS_NO_CONTEXT(kAddress)
+  DEFINE_PARAMETER_TYPES(MachineType::Pointer())  // kAddress
 
   DECLARE_DESCRIPTOR(TSANLoadDescriptor)
 
@@ -1837,23 +1831,6 @@ class GetIteratorStackParameterDescriptor final
   DEFINE_PARAMETER_TYPES(MachineType::AnyTagged(), MachineType::AnyTagged(),
                          MachineType::AnyTagged(), MachineType::AnyTagged())
   DECLARE_DESCRIPTOR(GetIteratorStackParameterDescriptor)
-
-  static constexpr auto registers();
-};
-
-class ProxyGetPropertyTrapResultLazyDeoptContinuationDescriptor final
-    : public StaticCallInterfaceDescriptor<
-          ProxyGetPropertyTrapResultLazyDeoptContinuationDescriptor> {
- public:
-  INTERNAL_DESCRIPTOR()
-  SANDBOXING_MODE(kSandboxed)
-  DEFINE_RESULT_AND_PARAMETERS(1, kTarget, kProxy, kName, kTrapResult)
-  DEFINE_RESULT_AND_PARAMETER_TYPES(MachineType::AnyTagged(),  // result value
-                                    MachineType::AnyTagged(),  // kTarget
-                                    MachineType::AnyTagged(),  // kProxy
-                                    MachineType::AnyTagged(),  // kName
-                                    MachineType::AnyTagged())  // kTrapResult
-  DECLARE_DESCRIPTOR(ProxyGetPropertyTrapResultLazyDeoptContinuationDescriptor)
 
   static constexpr auto registers();
 };
@@ -3317,14 +3294,8 @@ BUILTIN_LIST_TFS(DEFINE_TFS_BUILTIN_DESCRIPTOR)
 
 // This file contains interface descriptor class definitions for builtins
 // defined in Torque. It is included here because the class definitions need to
-// precede the definition of name##Descriptor::key() below. It is the checked-in
-// copy under src/gen/ if v8_use_checked_in_generated_headers, the generated
-// file otherwise. See src/gen/README.md.
-#ifdef V8_USE_CHECKED_IN_GENERATED_HEADERS
-#include "src/gen/intl-wasm/interface-descriptors.inc"
-#else
-#include "torque-generated/interface-descriptors.inc"  // nogncheck
-#endif
+// precede the definition of name##Descriptor::key() below.
+#include "torque-generated/interface-descriptors.inc"
 
 #undef DECLARE_DEFAULT_DESCRIPTOR
 #undef DECLARE_DESCRIPTOR_WITH_BASE

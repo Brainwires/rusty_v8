@@ -221,8 +221,7 @@ bool ShouldUseMegamorphicAccessBuiltin(FeedbackSource const& source,
     return feedback.AsElementAccess().transition_groups().empty();
   } else if (feedback.kind() == ProcessedFeedback::kNamedAccess) {
     return feedback.AsNamedAccess().maps().empty();
-  } else if (feedback.kind() == ProcessedFeedback::kInsufficient ||
-             feedback.kind() == ProcessedFeedback::kProxy) {
+  } else if (feedback.kind() == ProcessedFeedback::kInsufficient) {
     return false;
   }
   UNREACHABLE();
@@ -483,18 +482,13 @@ void JSGenericLowering::LowerJSDefineNamedOwnProperty(Node* node) {
     node->InsertInput(zone(), 1, jsgraph()->ConstantNoHole(p.name(), broker()));
     node->InsertInput(zone(), 3,
                       jsgraph()->TaggedIndexConstant(p.feedback().index()));
-    Callable callable = p.in_literal()
-                            ? CodeFactory::DefineNamedOwnInLiteralIC(isolate())
-                            : CodeFactory::DefineNamedOwnIC(isolate());
+    Callable callable = CodeFactory::DefineNamedOwnIC(isolate());
     ReplaceWithBuiltinCall(node, callable, flags);
   } else {
     node->InsertInput(zone(), 1, jsgraph()->ConstantNoHole(p.name(), broker()));
     node->InsertInput(zone(), 3,
                       jsgraph()->TaggedIndexConstant(p.feedback().index()));
-    Callable callable =
-        p.in_literal()
-            ? CodeFactory::DefineNamedOwnInLiteralICInOptimizedCode(isolate())
-            : CodeFactory::DefineNamedOwnICInOptimizedCode(isolate());
+    Callable callable = CodeFactory::DefineNamedOwnICInOptimizedCode(isolate());
     ReplaceWithBuiltinCall(node, callable, flags);
   }
 }
@@ -678,13 +672,19 @@ void JSGenericLowering::LowerJSRegExpTest(Node* node) {
 
 void JSGenericLowering::LowerJSCreateClosure(Node* node) {
   JSCreateClosureNode n(node);
-  SharedFunctionInfoRef shared_info = n.shared_info();
+  CreateClosureParameters const& p = n.Parameters();
+  SharedFunctionInfoRef shared_info = p.shared_info();
   static_assert(n.FeedbackCellIndex() == 0);
   node->InsertInput(zone(), 0,
                     jsgraph()->ConstantNoHole(shared_info, broker()));
   node->RemoveInput(4);  // control
 
-  ReplaceWithBuiltinCall(node, Builtin::kFastNewClosure);
+  // Use the FastNewClosure builtin only for functions allocated in new space.
+  if (p.allocation() == AllocationType::kYoung) {
+    ReplaceWithBuiltinCall(node, Builtin::kFastNewClosure);
+  } else {
+    ReplaceWithRuntimeCall(node, Runtime::kNewClosure_Tenured);
+  }
 }
 
 void JSGenericLowering::LowerJSCreateFunctionContext(Node* node) {

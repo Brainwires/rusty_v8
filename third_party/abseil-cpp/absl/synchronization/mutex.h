@@ -559,11 +559,10 @@ class ABSL_LOCKABLE ABSL_ATTRIBUTE_WARN_UNUSED Mutex {
                             const Condition* absl_nullable cond,
                             synchronization_internal::KernelTimeout t,
                             int flags);
-  ABSL_ATTRIBUTE_COLD void LockSlow(MuHow absl_nonnull how,
-                                    const Condition* absl_nullable cond,
-                                    int flags);
+  void LockSlow(MuHow absl_nonnull how, const Condition* absl_nullable cond,
+                int flags) ABSL_ATTRIBUTE_COLD;
   // slow path release
-  ABSL_ATTRIBUTE_COLD void UnlockSlow(SynchWaitParams* absl_nullable waitp);
+  void UnlockSlow(SynchWaitParams* absl_nullable waitp) ABSL_ATTRIBUTE_COLD;
   // TryLock slow path.
   bool TryLockSlow();
   // ReaderTryLock slow path.

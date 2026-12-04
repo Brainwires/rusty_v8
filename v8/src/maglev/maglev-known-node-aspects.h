@@ -11,7 +11,6 @@
 #include "src/base/logging.h"
 #include "src/common/globals.h"
 #include "src/maglev/maglev-ir.h"
-#include "src/maglev/maglev-kna-map.h"
 #include "src/maglev/maglev-node-type.h"
 #include "src/objects/contexts.h"
 
@@ -24,18 +23,14 @@ struct LoopEffects;
 class KnownNodeAspects;
 class TraceLogger;
 
-enum class V8_NODISCARD EnsureTypeResult {
-  kAlreadyHadType,
-  kTypeUpdated,
-  kContradiction
-};
+enum class EnsureTypeResult { kAlreadyHadType, kTypeUpdated, kContradiction };
 using UpdateTypeOnContradiction =
     base::StrongAlias<struct UpdateTypeOnContradictionTag, bool>;
 
 using PossibleMaps = compiler::ZoneRefSet<Map>;
 
 #ifdef DEBUG
-V8_EXPORT_PRIVATE bool IsStringRootIndex(RootIndex index);
+bool IsStringRootIndex(RootIndex index);
 
 inline bool IsInternalizedStringConstant(ValueNode* node) {
   if (auto constant = node->TryCast<HeapConstant>()) {
@@ -61,6 +56,20 @@ inline bool IsNonInternalizedStringConstant(ValueNode* node) {
 class NodeInfo {
  public:
   NodeInfo() = default;
+
+  struct ClearUnstableMapsOnCopy {
+    const NodeInfo& val;
+  };
+  explicit NodeInfo(ClearUnstableMapsOnCopy other) V8_NOEXCEPT {
+    type_ = other.val.type_;
+    alternative_ = other.val.alternative_;
+    if (other.val.possible_maps_are_known_) {
+      possible_maps_ = other.val.possible_maps_;
+      possible_maps_are_known_ = true;
+      any_map_is_unstable_ = other.val.any_map_is_unstable_;
+      OnSideEffect();
+    }
+  }
 
   NodeType type() const { return type_; }
   void set_type(NodeType type) { type_ = type; }
@@ -369,7 +378,7 @@ class NodeInfo {
 class KnownNodeAspects {
  public:
   // Permanently valid if checked in a dominator.
-  using NodeInfos = KnaMap<ValueNode*, NodeInfo>;
+  using NodeInfos = ZoneMap<ValueNode*, NodeInfo>;
 
   // Copy constructor is defaulted but private so that we explicitly call the
   // Clone method.
@@ -419,8 +428,9 @@ class KnownNodeAspects {
     // same map. Unstable maps can also transition to stable ones, so we have to
     // clear _all_ maps for a node if it had _any_ unstable map.
     if (!side_effects_require_invalidation_) return;
-    node_infos_.MutateValues(
-        [](ValueNode*, NodeInfo& info) { info.OnSideEffect(); });
+    for (auto& it : node_infos_) {
+      it.second.OnSideEffect();
+    }
     side_effects_require_invalidation_ = false;
   }
 
@@ -428,9 +438,9 @@ class KnownNodeAspects {
   bool MarkMapsStaleIfAny(const Function& condition) {
     if (!side_effects_require_invalidation_) return false;
     bool any_stale = false;
-    node_infos_.MutateValues([&](ValueNode*, NodeInfo& info) {
-      any_stale |= info.MarkMapsStaleIfAny(condition);
-    });
+    for (auto& it : node_infos_) {
+      any_stale |= it.second.MarkMapsStaleIfAny(condition);
+    }
     return any_stale;
   }
 
@@ -494,8 +504,8 @@ class KnownNodeAspects {
     return {};
   }
 
-  V8_NODISCARD bool CheckType(compiler::JSHeapBroker* broker, ValueNode* node,
-                              NodeType type, NodeType* current_type = nullptr) {
+  bool CheckType(compiler::JSHeapBroker* broker, ValueNode* node, NodeType type,
+                 NodeType* current_type = nullptr) {
     NodeType static_type = node->GetStaticType(broker);
     if (current_type) *current_type = static_type;
     if (NodeTypeIs(static_type, type)) return true;
@@ -506,9 +516,8 @@ class KnownNodeAspects {
     return NodeTypeIs(node_info->type(), type);
   }
 
-  V8_NODISCARD NodeType CheckTypes(compiler::JSHeapBroker* broker,
-                                   ValueNode* node,
-                                   std::initializer_list<NodeType> types) {
+  NodeType CheckTypes(compiler::JSHeapBroker* broker, ValueNode* node,
+                      std::initializer_list<NodeType> types) {
     const NodeInfo* node_info = TryGetInfoFor(node);
     for (NodeType type : types) {
       if (node->StaticTypeIs(broker, type)) return type;
@@ -575,11 +584,11 @@ class KnownNodeAspects {
 
   // Maps key->object->value, so that stores to a key can invalidate all loads
   // of that key (in case the objects are aliasing).
-  using PropertyObjectMap = KnaMap<ValueNode*, ValueNode*>;
-  using LoadedPropertyMap = KnaMap<PropertyKey, PropertyObjectMap>;
+  using LoadedPropertyMap =
+      ZoneMap<PropertyKey, ZoneMap<ValueNode*, ValueNode*>>;
 
   using LoadedContextSlotsKey = std::tuple<ValueNode*, int>;
-  using LoadedContextSlots = KnaMap<LoadedContextSlotsKey, ValueNode*>;
+  using LoadedContextSlots = ZoneMap<LoadedContextSlotsKey, ValueNode*>;
 
   ValueNode* TryFindLoadedProperty(ValueNode* lookup_start_object,
                                    PropertyKey name) {
@@ -591,24 +600,20 @@ class KnownNodeAspects {
                                  lookup_start_object, name);
   }
   ValueNode* TryFindLoadedProperty(ValueNode* lookup_start_object,
-                                   PropertyKey name,
-                                   PropertyConstness constness) {
-    switch (constness) {
-      case PropertyConstness::kConst:
-        return TryFindLoadedConstantProperty(lookup_start_object, name);
-      case PropertyConstness::kMutable:
-        return TryFindLoadedProperty(lookup_start_object, name);
+                                   PropertyKey name, bool is_const) {
+    if (is_const) {
+      return TryFindLoadedConstantProperty(lookup_start_object, name);
     }
+    return TryFindLoadedProperty(lookup_start_object, name);
   }
 
-  PropertyObjectMap& GetLoadedPropertiesForKey(Zone* zone,
-                                               PropertyConstness constness,
-                                               PropertyKey key) {
-    LoadedPropertyMap& properties = constness == PropertyConstness::kConst
-                                        ? loaded_constant_properties_
-                                        : loaded_properties_;
+  ZoneMap<ValueNode*, ValueNode*>& GetLoadedPropertiesForKey(Zone* zone,
+                                                             bool is_const,
+                                                             PropertyKey key) {
+    LoadedPropertyMap& properties =
+        is_const ? loaded_constant_properties_ : loaded_properties_;
     // Try to get loaded_properties[key] if it already exists, otherwise
-    // construct loaded_properties[key] = PropertyObjectMap{zone}.
+    // construct loaded_properties[key] = ZoneMap{zone()}.
     return properties.try_emplace(key, zone).first->second;
   }
 
@@ -914,9 +919,6 @@ class KnownNodeAspects {
     NodeBase* node;
     uint32_t effect_epoch;
   };
-  using AvailableExpressionsMap = KnaMap<uint32_t, AvailableExpression>;
-  using TaggedKeyedPropertiesMap =
-      KnaMap<std::pair<ValueNode*, ValueNode*>, ValueNode*>;
 
   // These can call GetTypeUnchecked directly. Other uses should ideally go
   // through MaglevReducer::GetType or similar and add type assertions if
@@ -969,13 +971,14 @@ class KnownNodeAspects {
   // does not pass PreservesTaggedKeyedProperties. Bounded by
   // kMaxTaggedKeyedProperties, since the map is copied at every clone.
   static constexpr size_t kMaxTaggedKeyedProperties = 100;
-  TaggedKeyedPropertiesMap loaded_tagged_keyed_properties_;
+  ZoneMap<std::pair<ValueNode*, ValueNode*>, ValueNode*>
+      loaded_tagged_keyed_properties_;
   // Unconditionally valid across side-effecting calls.
-  LoadedContextSlots loaded_context_constants_;
+  ZoneMap<std::tuple<ValueNode*, int>, ValueNode*> loaded_context_constants_;
   // Flushed after side-effecting calls.
   LoadedContextSlots loaded_context_slots_;
   // For CSE.
-  AvailableExpressionsMap available_expressions_;
+  ZoneMap<uint32_t, AvailableExpression> available_expressions_;
   // This is an optimization. We track whether any NodeInfos require work on
   // side effects. If not, we don't even iterate over NodeInfos.
   bool side_effects_require_invalidation_;

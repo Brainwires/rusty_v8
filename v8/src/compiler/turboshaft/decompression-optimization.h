@@ -18,8 +18,7 @@ class Graph;
 // late in the pipeline, all the preceding phases can safely assume that
 // everything is decompressed and do not need to worry about the distinction
 // between compressed and uncompressed pointers.
-void RunDecompressionOptimization(Graph& graph, Zone* phase_zone,
-                                  bool is_wasm = false);
+void RunDecompressionOptimization(Graph& graph, Zone* phase_zone);
 
 }  // namespace v8::internal::compiler::turboshaft
 

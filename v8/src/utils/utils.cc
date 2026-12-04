@@ -229,7 +229,8 @@ uintptr_t GetCurrentStackPosition() {
 //   "name"   only the function "name"
 //   "name*"  only functions starting with "name"
 //   "~"      none; the tilde is not an identifier
-bool PassesFilter(std::string_view name, std::string_view filter) {
+bool PassesFilter(base::Vector<const char> name,
+                  base::Vector<const char> filter) {
   if (filter.empty()) return name.empty();
   auto filter_it = filter.begin();
   bool positive_filter = true;

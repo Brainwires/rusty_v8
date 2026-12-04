@@ -84,17 +84,20 @@ V8_INLINE IndirectHandle<T> handle(Tagged<T> object, LocalHeap* local_heap) {
 }
 
 template <typename T>
-V8_INLINE IndirectHandle<T> handle(const T* object, Isolate* isolate) {
+V8_INLINE IndirectHandle<T> handle(T object, Isolate* isolate) {
+  static_assert(kTaggedCanConvertToRawObjects);
   return handle(Tagged<T>(object), isolate);
 }
 
 template <typename T>
-V8_INLINE IndirectHandle<T> handle(const T* object, LocalIsolate* isolate) {
+V8_INLINE IndirectHandle<T> handle(T object, LocalIsolate* isolate) {
+  static_assert(kTaggedCanConvertToRawObjects);
   return handle(Tagged<T>(object), isolate);
 }
 
 template <typename T>
-V8_INLINE IndirectHandle<T> handle(const T* object, LocalHeap* local_heap) {
+V8_INLINE IndirectHandle<T> handle(T object, LocalHeap* local_heap) {
+  static_assert(kTaggedCanConvertToRawObjects);
   return handle(Tagged<T>(object), local_heap);
 }
 

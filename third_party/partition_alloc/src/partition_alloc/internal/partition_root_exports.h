@@ -6,7 +6,6 @@
 #define PARTITION_ALLOC_INTERNAL_PARTITION_ROOT_EXPORTS_H_
 
 #include "partition_alloc/partition_alloc_base/component_export.h"
-#include "partition_alloc/partition_alloc_public_constants.h"
 
 #if DEFINE_PARTITION_ROOT_EXPORT_TEMPLATE
 #define EXPORT_TEMPLATE \
@@ -58,49 +57,11 @@ EXPORT_TEMPLATE void* PartitionRoot::Alloc<AllocFlags::kFastPathOrReturnNull>(
 EXPORT_TEMPLATE void*
 PartitionRoot::Alloc<AllocFlags::kNoHooks | AllocFlags::kNoOverrideHooks |
                      AllocFlags::kNoMemoryToolOverride>(size_t, const char*);
-EXPORT_TEMPLATE void* PartitionRoot::Alloc<AllocFlags::kAllowGigaAllocations>(
-    size_t,
-    const char*);
-EXPORT_TEMPLATE void* PartitionRoot::Alloc<
-    AllocFlags::kAllowGigaAllocations | AllocFlags::kReturnNull>(size_t,
-                                                                 const char*);
-EXPORT_TEMPLATE void* PartitionRoot::Alloc<AllocFlags::kAllowGigaAllocations |
-                                           AllocFlags::kZeroFill>(size_t,
-                                                                  const char*);
-EXPORT_TEMPLATE void*
-PartitionRoot::Alloc<AllocFlags::kAllowGigaAllocations | AllocFlags::kZeroFill |
-                     AllocFlags::kReturnNull>(size_t, const char*);
-EXPORT_TEMPLATE void* PartitionRoot::Alloc<
-    AllocFlags::kAllowGigaAllocations | AllocFlags::kNoOverrideHooks |
-    AllocFlags::kNoMemoryToolOverride>(size_t, const char*);
-EXPORT_TEMPLATE void*
-PartitionRoot::Alloc<AllocFlags::kAllowGigaAllocations |
-                     AllocFlags::kReturnNull | AllocFlags::kNoOverrideHooks |
-                     AllocFlags::kNoMemoryToolOverride>(size_t, const char*);
-EXPORT_TEMPLATE void*
-PartitionRoot::Alloc<AllocFlags::kAllowGigaAllocations | AllocFlags::kZeroFill |
-                     AllocFlags::kNoOverrideHooks |
-                     AllocFlags::kNoMemoryToolOverride>(size_t, const char*);
-EXPORT_TEMPLATE void* PartitionRoot::Alloc<
-    AllocFlags::kAllowGigaAllocations | AllocFlags::kReturnNull |
-    AllocFlags::kZeroFill | AllocFlags::kNoOverrideHooks |
-    AllocFlags::kNoMemoryToolOverride>(size_t, const char*);
-EXPORT_TEMPLATE void* PartitionRoot::Alloc<
-    AllocFlags::kNoHooks | AllocFlags::kNoOverrideHooks>(size_t, const char*);
 
 EXPORT_TEMPLATE void*
 PartitionRoot::Realloc<AllocFlags::kNone, FreeFlags::kNone>(void*,
                                                             size_t,
                                                             const char*);
-#if PA_BUILDFLAG(MEMORY_TOOL_REPLACES_ALLOCATOR)
-// Currently Realloc<AllocFlags::kZeroFill>() is used by only
-// PAMemoryToolReplacesTest. To avoid increasing the binary size, we don't
-// define the method without MEMORY_TOOL_REPLACES_ALLOCATOR.
-EXPORT_TEMPLATE void*
-PartitionRoot::Realloc<AllocFlags::kZeroFill, FreeFlags::kNone>(void*,
-                                                                size_t,
-                                                                const char*);
-#endif  // PA_BUILDFLAG(MEMORY_TOOL_REPLACES_ALLOCATOR)
 EXPORT_TEMPLATE void*
 PartitionRoot::Realloc<AllocFlags::kReturnNull, FreeFlags::kNone>(void*,
                                                                   size_t,
@@ -117,13 +78,6 @@ EXPORT_TEMPLATE void* PartitionRoot::Realloc<
     FreeFlags::kNoHooks | FreeFlags::kSchedulerLoopQuarantine>(void*,
                                                                size_t,
                                                                const char*);
-EXPORT_TEMPLATE void* PartitionRoot::Realloc<AllocFlags::kAllowGigaAllocations,
-                                             FreeFlags::kNone>(void*,
-                                                               size_t,
-                                                               const char*);
-EXPORT_TEMPLATE void* PartitionRoot::Realloc<
-    AllocFlags::kAllowGigaAllocations | AllocFlags::kReturnNull,
-    FreeFlags::kNone>(void*, size_t, const char*);
 
 EXPORT_TEMPLATE void* PartitionRoot::AlignedAlloc<AllocFlags::kNone>(size_t,
                                                                      size_t);
@@ -137,16 +91,6 @@ EXPORT_TEMPLATE void* PartitionRoot::AlignedAlloc<AllocFlags::kNoHooks>(size_t,
 EXPORT_TEMPLATE void* PartitionRoot::AlignedAlloc<AllocFlags::kReturnNull |
                                                   AllocFlags::kNoHooks>(size_t,
                                                                         size_t);
-EXPORT_TEMPLATE void*
-PartitionRoot::AlignedAlloc<AllocFlags::kReturnNull | AllocFlags::kZeroFill |
-                            AllocFlags::kNoHooks>(size_t, size_t);
-EXPORT_TEMPLATE void*
-PartitionRoot::AlignedAlloc<AllocFlags::kAllowGigaAllocations>(size_t, size_t);
-EXPORT_TEMPLATE void* PartitionRoot::AlignedAlloc<
-    AllocFlags::kAllowGigaAllocations | AllocFlags::kReturnNull>(size_t,
-                                                                 size_t);
-EXPORT_TEMPLATE void* PartitionRoot::AlignedAlloc<
-    AllocFlags::kNoHooks | AllocFlags::kNoOverrideHooks>(size_t, size_t);
 
 EXPORT_TEMPLATE void PartitionRoot::FreeInline<FreeFlags::kNone>(void*);
 EXPORT_TEMPLATE void
@@ -157,17 +101,20 @@ EXPORT_TEMPLATE void
 PartitionRoot::FreeInline<FreeFlags::kSchedulerLoopQuarantine>(void*);
 EXPORT_TEMPLATE void PartitionRoot::FreeInline<FreeFlags::kNoHooks>(void*);
 EXPORT_TEMPLATE void PartitionRoot::FreeInline<
-    FreeFlags::kSchedulerLoopQuarantineForSanitizedObject>(void*);
+    FreeFlags::kSchedulerLoopQuarantineForAdvancedMemorySafetyChecks>(void*);
 EXPORT_TEMPLATE void PartitionRoot::FreeInline<FreeFlags::kIntendedLeak>(void*);
 EXPORT_TEMPLATE
-void PartitionRoot::FreeInline<FreeFlags::kNone>(void*, FreeSizeHint);
-EXPORT_TEMPLATE void PartitionRoot::FreeInline<FreeFlags::kNone>(
+void PartitionRoot::FreeInline<FreeFlags::kWithSizeHint>(
     void*,
-    FreeSizeHint,
-    FreeAlignmentHint);
-EXPORT_TEMPLATE void PartitionRoot::FreeInline<FreeFlags::kIntendedLeak>(
+    FreeHintType<FreeFlags::kWithSizeHint>);
+EXPORT_TEMPLATE void PartitionRoot::FreeInline<FreeFlags::kWithSizeHint |
+                                               FreeFlags::kWithAlignmentHint>(
     void*,
-    FreeTypeIdHint);
+    FreeHintType<FreeFlags::kWithSizeHint | FreeFlags::kWithAlignmentHint>);
+EXPORT_TEMPLATE void PartitionRoot::FreeInline<FreeFlags::kIntendedLeak |
+                                               FreeFlags::kWithTypeIdHint>(
+    void*,
+    FreeHintType<FreeFlags::kWithTypeIdHint>);
 
 EXPORT_TEMPLATE void PartitionRoot::AlignedFree<FreeFlags::kNone>(void*);
 
@@ -178,21 +125,26 @@ EXPORT_TEMPLATE void PartitionRoot::FreeInUnknownRoot<
     FreeFlags::kNoHooks | FreeFlags::kSchedulerLoopQuarantine>(void*);
 
 EXPORT_TEMPLATE
-void PartitionRoot::FreeInUnknownRoot<FreeFlags::kNoHooks>(void*, FreeSizeHint);
+void PartitionRoot::FreeInUnknownRoot<FreeFlags::kNoHooks |
+                                      FreeFlags::kWithSizeHint>(
+    void*,
+    FreeHintType<FreeFlags::kWithSizeHint>);
 EXPORT_TEMPLATE
 void PartitionRoot::FreeInUnknownRoot<
-    FreeFlags::kNoHooks | FreeFlags::kSchedulerLoopQuarantine>(void*,
-                                                               FreeSizeHint);
-EXPORT_TEMPLATE
-void PartitionRoot::FreeInUnknownRoot<FreeFlags::kNoHooks>(void* object,
-                                                           FreeSizeHint,
-                                                           FreeAlignmentHint);
+    FreeFlags::kNoHooks | FreeFlags::kSchedulerLoopQuarantine |
+    FreeFlags::kWithSizeHint>(void*, FreeHintType<FreeFlags::kWithSizeHint>);
 EXPORT_TEMPLATE
 void PartitionRoot::FreeInUnknownRoot<FreeFlags::kNoHooks |
-                                      FreeFlags::kSchedulerLoopQuarantine>(
+                                      FreeFlags::kWithSizeHint |
+                                      FreeFlags::kWithAlignmentHint>(
     void* object,
-    FreeSizeHint,
-    FreeAlignmentHint);
+    FreeHintType<FreeFlags::kWithSizeHint | FreeFlags::kWithAlignmentHint>);
+EXPORT_TEMPLATE
+void PartitionRoot::FreeInUnknownRoot<
+    FreeFlags::kNoHooks | FreeFlags::kSchedulerLoopQuarantine |
+    FreeFlags::kWithSizeHint | FreeFlags::kWithAlignmentHint>(
+    void* object,
+    FreeHintType<FreeFlags::kWithSizeHint | FreeFlags::kWithAlignmentHint>);
 
 #undef EXPORT_TEMPLATE
 

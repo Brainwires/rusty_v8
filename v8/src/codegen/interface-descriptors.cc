@@ -176,7 +176,7 @@ void WriteBarrierDescriptor::Verify(CallInterfaceDescriptorData* data) {
   VerifyArgumentRegisterCount(data, 4);
 }
 // static
-void TrustedPointerWriteBarrierDescriptor::Verify(
+void IndirectPointerWriteBarrierDescriptor::Verify(
     CallInterfaceDescriptorData* data) {
   WriteBarrierDescriptor::Verify(data);
 }

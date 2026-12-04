@@ -606,7 +606,7 @@ class LocationOperand : public InstructionOperand {
       case MachineRepresentation::kNone:
         return false;
       case MachineRepresentation::kMapWord:
-      case MachineRepresentation::kTrustedPointer:
+      case MachineRepresentation::kIndirectPointer:
       case MachineRepresentation::kFloat16RawBits:
         UNREACHABLE();
     }
@@ -1041,7 +1041,6 @@ class V8_EXPORT_PRIVATE Instruction final {
   FlagsCondition flags_condition() const {
     return FlagsConditionField::decode(opcode());
   }
-  SharedFlag shared_base() const { return SharedBaseField::decode(opcode()); }
   bool branch_hinted() const { return BranchHintField::decode(opcode()); }
   int misc() const { return MiscField::decode(opcode()); }
   bool HasMemoryAccessMode() const {
@@ -1133,7 +1132,13 @@ class V8_EXPORT_PRIVATE Instruction final {
   }
   bool HasCallDescriptorFlag(CallDescriptor::Flag flag) const {
     DCHECK(IsCallWithDescriptorFlags());
-    DCHECK(MiscField::is_valid(flag));
+    static_assert(CallDescriptor::kFlagsBitsEncodedInInstructionCode ==
+                  MiscField::kSize);
+#ifdef DEBUG
+    static constexpr int kInstructionCodeFlagsMask =
+        ((1 << CallDescriptor::kFlagsBitsEncodedInInstructionCode) - 1);
+    DCHECK_EQ(static_cast<int>(flag) & kInstructionCodeFlagsMask, flag);
+#endif
     return MiscField::decode(opcode()) & flag;
   }
 
@@ -1168,9 +1173,8 @@ class V8_EXPORT_PRIVATE Instruction final {
     }
   }
 
-  // For JS call instructions, computes the index of the expected parameter
-  // count input.
-  size_t JSCallExpectedParameterCountInputIndex() const {
+  // For JS call instructions, computes the index of the argument count input.
+  size_t JSCallArgumentCountInputIndex() const {
     // Keep in sync with instruction-selector.cc where the inputs are assembled.
     return InputCount() - 1 -
            HasCallDescriptorFlag(CallDescriptor::kHasExceptionHandler) -

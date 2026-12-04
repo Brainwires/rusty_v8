@@ -708,7 +708,8 @@ void OS::VPrintError(const char* format, va_list args) {
   VPrintHelper(stderr, format, args);
 }
 
-int OS::SNPrintF(char* str, size_t length, const char* format, ...) {
+
+int OS::SNPrintF(char* str, int length, const char* format, ...) {
   va_list args;
   va_start(args, format);
   int result = VSNPrintF(str, length, format, args);
@@ -716,11 +717,12 @@ int OS::SNPrintF(char* str, size_t length, const char* format, ...) {
   return result;
 }
 
-int OS::VSNPrintF(char* str, size_t length, const char* format, va_list args) {
+
+int OS::VSNPrintF(char* str, int length, const char* format, va_list args) {
   int n = _vsnprintf_s(str, length, _TRUNCATE, format, args);
   // Make sure to zero-terminate the string if the output was
   // truncated or if there was an error.
-  if (n < 0 || static_cast<size_t>(n) >= length) {
+  if (n < 0 || n >= length) {
     if (length > 0)
       str[length - 1] = '\0';
     return -1;
@@ -729,14 +731,17 @@ int OS::VSNPrintF(char* str, size_t length, const char* format, va_list args) {
   }
 }
 
-void OS::StrNCpy(char* dest, size_t length, const char* src, size_t n) {
+
+void OS::StrNCpy(char* dest, int length, const char* src, size_t n) {
   // Use _TRUNCATE or strncpy_s crashes (by design) if buffer is too small.
-  if (n + 1 > length)  // count for trailing '\0'
+  size_t buffer_size = static_cast<size_t>(length);
+  if (n + 1 > buffer_size)  // count for trailing '\0'
     n = _TRUNCATE;
   int result = strncpy_s(dest, length, src, n);
   USE(result);
   DCHECK(result == 0 || (n == _TRUNCATE && result == STRUNCATE));
 }
+
 
 #undef _TRUNCATE
 #undef STRUNCATE
@@ -1741,7 +1746,6 @@ static const HANDLE kNoThread = INVALID_HANDLE_VALUE;
 // object. It is important that this function has __stdcall calling
 // convention.
 static unsigned int __stdcall ThreadEntry(void* arg) {
-  Stack::SetCurrentThreadStackStart();
   Thread* thread = reinterpret_cast<Thread*>(arg);
   thread->NotifyStartedAndDispatch();
   return 0;

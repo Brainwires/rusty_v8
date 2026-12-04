@@ -558,7 +558,7 @@ PropertyCallbackArguments::CallPropertyEnumerator(
                                     ExceptionContext::kNamedEnumerator);
   f(callback_info);
   DirectHandle<JSAny> result = GetReturnValue<JSAny>();
-  DCHECK(IsUndefined(*result) || IsJSArray(*result));
+  DCHECK(IsUndefined(*result) || IsJSObject(*result));
   return Cast<JSObjectOrUndefined>(result);
 }
 

@@ -40,7 +40,7 @@ struct LargeFunctor {
 };
 
 template <typename Function, typename... Args>
-ABSL_ATTRIBUTE_NOINLINE void CallFunction(Function f, Args&&... args) {
+void ABSL_ATTRIBUTE_NOINLINE CallFunction(Function f, Args&&... args) {
   f(std::forward<Args>(args)...);
 }
 

@@ -12,14 +12,14 @@
 #include "src/sandbox/cppheap-pointer.h"
 #include "src/sandbox/external-pointer-table.h"
 #include "src/sandbox/external-pointer.h"
+#include "src/sandbox/indirect-pointer-tag.h"
 #include "src/sandbox/isolate.h"
-#include "src/sandbox/trusted-pointer-tag.h"
 
 namespace v8::internal {
 
 class Object;
 class ExposedTrustedObject;
-template <typename T, TrustedPointerTagRange kTagRange>
+template <typename T, IndirectPointerTagRange kTagRange>
 class TrustedPointerMember;
 using TaggedBase = TaggedImpl<HeapObjectReferenceType::STRONG, Address>;
 
@@ -347,7 +347,8 @@ class ExternalPointerSlot
   // TODO(wingo): Remove if we switch to use the EPT for all external pointers
   // when pointer compression is enabled.
   bool HasExternalPointerHandle() const {
-    return V8_ENABLE_SANDBOX_BOOL || tag_range() == kArrayBufferExtensionTag;
+    return V8_ENABLE_SANDBOX_BOOL || tag_range() == kArrayBufferExtensionTag ||
+           tag_range() == kWaiterQueueNodeTag;
   }
   inline ExternalPointerHandle Relaxed_LoadHandle() const;
   inline void Relaxed_StoreHandle(ExternalPointerHandle handle) const;
@@ -443,16 +444,16 @@ class CppHeapPointerSlot
       RawContent content, const DisallowGarbageCollection& no_gc);
 };
 
-// An TrustedPointerSlot instance describes a 32-bit field ("slot") containing
-// an TrustedPointerHandle, i.e. an index to an entry in a pointer table which
+// An IndirectPointerSlot instance describes a 32-bit field ("slot") containing
+// an IndirectPointerHandle, i.e. an index to an entry in a pointer table which
 // contains the "real" pointer to the referenced HeapObject. These slots are
 // used when the sandbox is enabled to securely reference HeapObjects outside
 // of the sandbox.
-class TrustedPointerSlot
-    : public SlotBase<TrustedPointerSlot, TrustedPointerHandle,
+class IndirectPointerSlot
+    : public SlotBase<IndirectPointerSlot, IndirectPointerHandle,
                       kTaggedSize /* slot alignment */> {
  public:
-  TrustedPointerSlot()
+  IndirectPointerSlot()
       : SlotBase(kNullAddress)
 #ifdef V8_ENABLE_SANDBOX
         ,
@@ -461,7 +462,7 @@ class TrustedPointerSlot
   {
   }
 
-  explicit TrustedPointerSlot(Address ptr, TrustedPointerTagRange tag_range)
+  explicit IndirectPointerSlot(Address ptr, IndirectPointerTagRange tag_range)
       : SlotBase(ptr)
 #ifdef V8_ENABLE_SANDBOX
         ,
@@ -470,8 +471,8 @@ class TrustedPointerSlot
   {
   }
 
-  template <typename T, TrustedPointerTagRange kTagRange>
-  explicit TrustedPointerSlot(TrustedPointerMember<T, kTagRange>* member)
+  template <typename T, IndirectPointerTagRange kTagRange>
+  explicit IndirectPointerSlot(TrustedPointerMember<T, kTagRange>* member)
 #ifdef V8_ENABLE_SANDBOX
       : SlotBase(member->storage_address()),
         tag_range_(kTagRange)
@@ -481,8 +482,8 @@ class TrustedPointerSlot
   {
   }
 
-  // Even though only HeapObjects can be stored into an TrustedPointerSlot,
-  // these slots can be empty (containing kNullTrustedPointerHandle), in which
+  // Even though only HeapObjects can be stored into an IndirectPointerSlot,
+  // these slots can be empty (containing kNullIndirectPointerHandle), in which
   // case load() will return Smi::zero().
   inline Tagged<Object> load(IsolateForSandbox isolate) const;
   inline void store(Tagged<ExposedTrustedObject> value) const;
@@ -500,15 +501,17 @@ class TrustedPointerSlot
   inline void Relaxed_Store(Tagged<ExposedTrustedObject> value) const;
   inline void Release_Store(Tagged<ExposedTrustedObject> value) const;
 
-  inline TrustedPointerHandle Relaxed_LoadHandle() const;
-  inline TrustedPointerHandle Acquire_LoadHandle() const;
-  inline void Relaxed_StoreHandle(TrustedPointerHandle handle) const;
-  inline void Release_StoreHandle(TrustedPointerHandle handle) const;
+  inline IndirectPointerHandle Relaxed_LoadHandle() const;
+  inline IndirectPointerHandle Acquire_LoadHandle() const;
+  inline void Relaxed_StoreHandle(IndirectPointerHandle handle) const;
+  inline void Release_StoreHandle(IndirectPointerHandle handle) const;
 
 #ifdef V8_ENABLE_SANDBOX
-  TrustedPointerTagRange tag_range() const { return tag_range_; }
+  IndirectPointerTagRange tag_range() const { return tag_range_; }
 #else
-  TrustedPointerTagRange tag_range() const { return TrustedPointerTagRange(); }
+  IndirectPointerTagRange tag_range() const {
+    return IndirectPointerTagRange();
+  }
 #endif
 
   // Whether this slot is empty, i.e. contains a null handle.
@@ -522,7 +525,7 @@ class TrustedPointerSlot
   // tag specified by the slot.
   enum TagCheckStrictness { kRequireExactMatch, kAllowUnpublishedEntries };
   template <TagCheckStrictness allow_unpublished = kRequireExactMatch>
-  inline Tagged<Object> ResolveHandle(TrustedPointerHandle handle,
+  inline Tagged<Object> ResolveHandle(IndirectPointerHandle handle,
                                       IsolateForSandbox isolate) const;
 
  private:
@@ -530,11 +533,11 @@ class TrustedPointerSlot
   // Retrieve the object referenced through the given trusted pointer handle
   // from the trusted pointer table.
   template <TagCheckStrictness allow_unpublished = kRequireExactMatch>
-  inline Tagged<Object> ResolveTrustedPointerHandle(
-      TrustedPointerHandle handle, IsolateForSandbox isolate) const;
+  inline Tagged<Object> ResolveIndirectPointerHandle(
+      IndirectPointerHandle handle, IsolateForSandbox isolate) const;
 
   // The tag associated with this slot.
-  TrustedPointerTagRange tag_range_;
+  IndirectPointerTagRange tag_range_;
 #endif  // V8_ENABLE_SANDBOX
 };
 
@@ -563,7 +566,7 @@ class WriteProtectedSlot : public SlotT {
 
 // Copies tagged words from |src| to |dst|. The data spans must not overlap.
 // |src| and |dst| must be kTaggedSize-aligned.
-inline void CopyTagged(Address dst, const Address src, uint32_t num_tagged);
+inline void CopyTagged(Address dst, const Address src, size_t num_tagged);
 
 // Fills `start` with `count` `value`s.
 inline void MemsetTagged(Tagged_t* start, Tagged<MaybeObject> value,

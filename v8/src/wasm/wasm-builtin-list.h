@@ -23,7 +23,7 @@ namespace v8::internal::wasm {
   V(WasmTriggerTierUp)                                                         \
   V(WasmLiftoffFrameSetup)                                                     \
   V(WasmDebugBreak)                                                            \
-  V(WasmTrapHandlerThrowTrap)                                                  \
+  V(WasmDebugTrap)                                                             \
   V(WasmInt32ToHeapNumber)                                                     \
   V(WasmInt32ToSharedHeapNumber)                                               \
   V(WasmFloat64ToString)                                                       \
@@ -59,7 +59,6 @@ namespace v8::internal::wasm {
   V(WasmThrowRef)                                                              \
   V(WasmRethrowExplicitContext)                                                \
   V(WasmHandleStackOverflow)                                                   \
-  V(WasmReturnFromSegment)                                                     \
   V(WasmTraceEnter)                                                            \
   V(WasmTraceExit)                                                             \
   V(WasmTraceMemory)                                                           \
@@ -158,7 +157,6 @@ namespace v8::internal::wasm {
   V(WasmStringHash)                                                            \
   V(WasmAnyConvertExtern)                                                      \
   V(WasmAnyConvertExternShared)                                                \
-  V(WasmExternConvertAny)                                                      \
   V(WasmStringFromDataSegment)                                                 \
   V(WasmStringAdd_NoMapCheck)                                                  \
   V(WasmStringAdd_NoMapCheck_Shared)                                           \
@@ -193,7 +191,8 @@ namespace v8::internal::wasm {
   V(WasmAllocateInSharedHeap)                    \
   V(WasmJSStringEqual)                           \
   V(WasmToJsWrapperInvalidSig)                   \
-  V(WasmTrap)
+  V(WasmTrap)                                    \
+  V(WasmTrapHandlerThrowTrap)
 
 #define WASM_BUILTIN_LIST(V, VTRAP)            \
   WASM_BUILTINS_WITH_JUMP_TABLE_SLOT(V, VTRAP) \

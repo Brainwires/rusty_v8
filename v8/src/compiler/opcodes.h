@@ -815,7 +815,7 @@
   V(LoadImmutable)                       \
   V(Store)                               \
   V(StorePair)                           \
-  V(StoreTrustedPointer)                 \
+  V(StoreIndirectPointer)                \
   V(StackSlot)                           \
   V(Word32Popcnt)                        \
   V(Word64Popcnt)                        \

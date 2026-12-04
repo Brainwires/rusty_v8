@@ -13,17 +13,14 @@
 #undef MAP_TYPE
 #endif  // V8_TARGET_OS_LINUX
 
-#include <bit>
 #include <optional>
 
 #include "src/base/iterator.h"
-#include "src/base/unique-array.h"
 #include "src/base/vector.h"
 #include "src/builtins/builtins-inl.h"
 #include "src/compiler/wasm-compiler.h"
 #include "src/debug/debug.h"
 #include "src/execution/futex-emulation.h"
-#include "src/heap/factory-inl.h"
 #include "src/logging/counters.h"
 #include "src/objects/heap-object-field-inl.h"
 #include "src/objects/heap-object-set-map-inl.h"
@@ -140,8 +137,7 @@ DirectHandle<String> WasmModuleObject::ExtractUtf8StringFromModuleBytes(
   DCHECK_IMPLIES(shared, !internalize);
   return internalize
              ? factory->InternalizeUtf8String(
-                   {reinterpret_cast<const char*>(name_vec.begin()),
-                    name_vec.size()})
+                   base::Vector<const char>::cast(name_vec))
              : factory
                    ->NewStringFromUtf8(
                        name_vec, UnicodeConfig(unibrow::Utf8Variant::kLossyUtf8,
@@ -303,7 +299,7 @@ int WasmTableObject::Grow(Isolate* isolate, DirectHandle<WasmTableObject> table,
   uint64_t static_max_size = wasm::max_table_size();
   uint32_t max_size = static_cast<uint32_t>(std::min(
       static_max_size, table->maximum_length_u64().value_or(static_max_size)));
-  SBXCHECK_LE(old_size, max_size);
+  DCHECK_LE(old_size, max_size);
   if (count > max_size - old_size) return -1;
 
   uint32_t new_size = old_size + count;
@@ -324,8 +320,11 @@ int WasmTableObject::Grow(Isolate* isolate, DirectHandle<WasmTableObject> table,
 
   bool has_dispatch_table = !dispatch_table.is_identical_to(
       isolate->factory()->empty_wasm_dispatch_table());
+  DCHECK_EQ(
+      table->unsafe_type().ref_type_kind() == wasm::RefTypeKind::kFunction,
+      has_dispatch_table);
   if (has_dispatch_table) {
-    SBXCHECK_EQ(old_size, dispatch_table->length());
+    DCHECK_EQ(old_size, dispatch_table->length());
     dispatch_table = WasmDispatchTable::Grow(isolate, dispatch_table, new_size);
     table->set_trusted_dispatch_table(*dispatch_table);
     DCHECK_EQ(new_size, table->trusted_dispatch_table(isolate)->length());
@@ -387,9 +386,9 @@ void WasmTableObject::SetFunctionTableEntry(
     table->entries()->set(entry_index, ReadOnlyRoots(isolate).wasm_null());
     return;
   }
-  DirectHandle<Object> external =
-      WasmInternalFunction::GetOrCreateExternal(direct_handle(
-          CheckedCast<WasmFuncRef>(*entry)->internal(isolate), isolate));
+  DCHECK(IsWasmFuncRef(*entry));
+  DirectHandle<Object> external = WasmInternalFunction::GetOrCreateExternal(
+      direct_handle(Cast<WasmFuncRef>(*entry)->internal(isolate), isolate));
 
   UpdateDispatchTableMultiple(isolate, dispatch_table, entry_index, 1,
                               external);
@@ -403,16 +402,53 @@ void WasmTableObject::Set(Isolate* isolate, DirectHandle<WasmTableObject> table,
   // Callers need to perform bounds checks, type check, and error handling.
   DCHECK(table->is_in_bounds(index));
 
+  DirectHandle<FixedArray> entries(table->entries(), isolate);
   // The FixedArray is addressed with int's.
   int entry_index = static_cast<int>(index);
 
-  bool has_dispatch_table = !dispatch_table.is_identical_to(
-      isolate->factory()->empty_wasm_dispatch_table());
-  if (has_dispatch_table) {
-    SetFunctionTableEntry(isolate, table, dispatch_table, entry_index, entry);
-  } else {
-    table->entries()->set(entry_index, *entry);
+  wasm::ValueType unsafe_type = table->unsafe_type();
+  if (unsafe_type.has_index()) {
+    DCHECK(table->has_trusted_data());
+    const wasm::WasmModule* module = table->trusted_data(isolate)->module();
+    if (module->has_signature(table->type(module).ref_index())) {
+      SetFunctionTableEntry(isolate, table, dispatch_table, entry_index, entry);
+      return;
+    }
+    entries->set(entry_index, *entry);
+    return;
   }
+  switch (unsafe_type.generic_kind()) {
+    case wasm::GenericKind::kExtern:
+    case wasm::GenericKind::kString:
+    case wasm::GenericKind::kStringViewWtf8:
+    case wasm::GenericKind::kStringViewWtf16:
+    case wasm::GenericKind::kStringViewIter:
+    case wasm::GenericKind::kEq:
+    case wasm::GenericKind::kStruct:
+    case wasm::GenericKind::kArray:
+    case wasm::GenericKind::kAny:
+    case wasm::GenericKind::kI31:
+    case wasm::GenericKind::kNone:
+    case wasm::GenericKind::kNoFunc:
+    case wasm::GenericKind::kNoExtern:
+    case wasm::GenericKind::kExn:
+    case wasm::GenericKind::kNoExn:
+    case wasm::GenericKind::kCont:
+    case wasm::GenericKind::kNoCont:
+    case wasm::GenericKind::kWaitqueue:
+    case wasm::GenericKind::kNoWaitqueue:
+      entries->set(entry_index, *entry);
+      return;
+    case wasm::GenericKind::kFunc:
+      SetFunctionTableEntry(isolate, table, dispatch_table, entry_index, entry);
+      return;
+    case wasm::GenericKind::kBottom:
+    case wasm::GenericKind::kTop:
+    case wasm::GenericKind::kVoid:
+    case wasm::GenericKind::kExternString:
+      break;
+  }
+  UNREACHABLE();  // Safely catches corrupted values read from the sandbox.
 }
 
 DirectHandle<Object> WasmTableObject::Get(Isolate* isolate,
@@ -429,14 +465,63 @@ DirectHandle<Object> WasmTableObject::Get(Isolate* isolate,
 
   if (IsWasmNull(*entry)) return entry;
   if (IsWasmFuncRef(*entry)) return entry;
-  if (!IsTuple2(*entry)) return entry;
 
-  // {entry} is a placeholder for lazy initialization.
+  wasm::ValueType unsafe_type = table->unsafe_type();
+  if (unsafe_type.has_index()) {
+    DCHECK(table->has_trusted_data());
+    const WasmModule* module = table->trusted_data(isolate)->module();
+    wasm::ModuleTypeIndex element_type = table->type(module).ref_index();
+    if (module->has_array(element_type) || module->has_struct(element_type) ||
+        module->has_cont_type(element_type)) {
+      return entry;
+    }
+    DCHECK(module->has_signature(element_type));
+    // Fall through.
+  } else {
+    bool is_func = false;
+    switch (unsafe_type.generic_kind()) {
+      case wasm::GenericKind::kStringViewWtf8:
+      case wasm::GenericKind::kStringViewWtf16:
+      case wasm::GenericKind::kStringViewIter:
+      case wasm::GenericKind::kExtern:
+      case wasm::GenericKind::kString:
+      case wasm::GenericKind::kEq:
+      case wasm::GenericKind::kI31:
+      case wasm::GenericKind::kStruct:
+      case wasm::GenericKind::kArray:
+      case wasm::GenericKind::kAny:
+      case wasm::GenericKind::kNone:
+      case wasm::GenericKind::kNoFunc:
+      case wasm::GenericKind::kNoExtern:
+      case wasm::GenericKind::kExn:
+      case wasm::GenericKind::kNoExn:
+      case wasm::GenericKind::kCont:
+      case wasm::GenericKind::kNoCont:
+      case wasm::GenericKind::kWaitqueue:
+      case wasm::GenericKind::kNoWaitqueue:
+        return entry;
+      case wasm::GenericKind::kFunc:
+        // Placeholder; handled below.
+        is_func = true;
+        break;
+      case wasm::GenericKind::kBottom:
+      case wasm::GenericKind::kTop:
+      case wasm::GenericKind::kVoid:
+      case wasm::GenericKind::kExternString:
+        break;
+    }
+    // The code below is sandbox-safe, but we can be more explicit about
+    // rejecting corruption (invalid {unsafe_type}) here.
+    if (!is_func) UNREACHABLE();
+  }
+
+  // {entry} is not a valid entry in the table. It has to be a placeholder
+  // for lazy initialization.
   DirectHandle<Tuple2> tuple = Cast<Tuple2>(entry);
-  DirectHandle<WasmTrustedInstanceData> trusted_instance_data(
-      CheckedCast<WasmInstanceObject>(tuple->value1())->trusted_data(isolate),
+  auto trusted_instance_data = direct_handle(
+      Cast<WasmInstanceObject>(tuple->value1())->trusted_data(isolate),
       isolate);
-  int function_index = CheckedCast<Smi>(tuple->value2()).value();
+  int function_index = Cast<Smi>(tuple->value2()).value();
 
   // Create a WasmInternalFunction and WasmFuncRef for the function if it does
   // not exist yet, and store it in the table.
@@ -472,8 +557,9 @@ bool FunctionSigMatchesTable(wasm::CanonicalTypeIndex sig_id,
   // types before installing the dispatch table entry. There are three
   // alternative success conditions:
   // (1) Generic "funcref" tables can hold any function entry.
-  if (!table_type.has_index()) {
-    return table_type.generic_kind() == wasm::GenericKind::kFunc;
+  if (!table_type.has_index() &&
+      table_type.generic_kind() == wasm::GenericKind::kFunc) {
+    return true;
   }
   // (2) Most function types are expected to be final, so they can be compared
   //     cheaply by canonicalized index equality.
@@ -651,6 +737,7 @@ DirectHandle<WasmSuspendingObject> WasmSuspendingObject::New(
 namespace {
 
 void SetInstanceMemory(Tagged<WasmTrustedInstanceData> trusted_instance_data,
+                       Tagged<HeapObject> maybe_buffer,
                        std::shared_ptr<BackingStore> backing_store,
                        uint32_t memory_index) {
   DisallowHeapAllocation no_gc;
@@ -677,17 +764,8 @@ void SetInstanceMemory(Tagged<WasmTrustedInstanceData> trusted_instance_data,
   // We checked this before, but a malicious worker thread with an in-sandbox
   // corruption primitive could have modified it since then.
   SBXCHECK_GE(byte_length, memory.min_memory_size);
-  SBXCHECK_EQ(memory.is_shared, backing_store->is_shared());
 
-  // For shared memories, store the address of the atomic byte_length_ so that
-  // JIT bounds checks and memory.size can observe dynamic growth atomically.
-  Address size_or_address =
-      memory.is_shared
-          ? reinterpret_cast<Address>(backing_store->byte_length_address())
-          : byte_length;
-
-  trusted_instance_data->SetRawMemory(memory_index, base_address,
-                                      size_or_address);
+  trusted_instance_data->SetRawMemory(memory_index, base_address, byte_length);
 
 #if V8_ENABLE_DRUMBRAKE
   if (v8_flags.wasm_jitless &&
@@ -811,32 +889,14 @@ void WasmMemoryObject::UseInInstance(
     Isolate* isolate, DirectHandle<WasmMemoryObject> memory,
     DirectHandle<WasmTrustedInstanceData> trusted_instance_data,
     uint32_t memory_index_in_instance) {
-  std::shared_ptr<BackingStore> backing_store =
-      memory->backing_store().as_shared_ptr();
-  if (trusted_instance_data->module()
-          ->memories[memory_index_in_instance]
-          .is_shared) {
-    // Keep the shared BackingStore alive in trusted space so that
-    // WasmTrustedInstanceData's raw pointer to BackingStore::byte_length_
-    // cannot dangle if in-sandbox references are overwritten.
-    // Pass 0 as estimated_size because the WasmMemoryObject's
-    // CppGCManaged<BackingStore> already accounts for external memory.
-    DirectHandle<TrustedManaged<BackingStore>> managed_backing_store =
-        TrustedManaged<BackingStore>::From(isolate, 0, backing_store);
-    trusted_instance_data->shared_memory_backing_stores()->set(
-        memory_index_in_instance, *managed_backing_store);
-  } else {
-    // Shared memories always grow in place, so only non-shared memories need to
-    // track their using instances for updating on grow.
-    DirectHandle<WeakArrayList> instances{memory->instances(), isolate};
-    MaybeObjectDirectHandle weak_instance_object =
-        MaybeObjectDirectHandle::Weak(trusted_instance_data->instance_object(),
-                                      isolate);
-    instances = WeakArrayList::Append(isolate, instances, weak_instance_object);
-    memory->set_instances(*instances);
-  }
-  SetInstanceMemory(*trusted_instance_data, std::move(backing_store),
+  SetInstanceMemory(*trusted_instance_data, memory->array_buffer(),
+                    memory->backing_store().as_shared_ptr(),
                     memory_index_in_instance);
+  DirectHandle<WeakArrayList> instances{memory->instances(), isolate};
+  auto weak_instance_object = MaybeObjectDirectHandle::Weak(
+      trusted_instance_data->instance_object(), isolate);
+  instances = WeakArrayList::Append(isolate, instances, weak_instance_object);
+  memory->set_instances(*instances);
 }
 
 // static
@@ -874,8 +934,6 @@ void WasmMemoryObject::SetNewBuffer(Isolate* isolate,
 
 void WasmMemoryObject::UpdateInstances(Isolate* isolate) {
   DisallowGarbageCollection no_gc;
-  // SetInstanceMemory has an SBXCHECK for this later.
-  DCHECK(!backing_store()->is_shared());
   Tagged<WeakArrayList> instances = this->instances();
   const uint32_t instances_len = instances->length().value();
   for (uint32_t i = 0; i < instances_len; ++i) {
@@ -891,8 +949,8 @@ void WasmMemoryObject::UpdateInstances(Isolate* isolate) {
     uint32_t num_memories = memory_objects->ulength().value();
     for (uint32_t mem_idx = 0; mem_idx < num_memories; ++mem_idx) {
       if (memory_objects->get(mem_idx) == Tagged<WasmMemoryObject>(this)) {
-        SetInstanceMemory(trusted_data, backing_store().as_shared_ptr(),
-                          mem_idx);
+        SetInstanceMemory(trusted_data, array_buffer(),
+                          backing_store().as_shared_ptr(), mem_idx);
       }
     }
   }
@@ -983,7 +1041,7 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
   // {BackingStore::CopyWasmMemory}, and is irrelevant for
   // {GrowWasmMemoryInPlace} because memory is never allocated with more
   // capacity than that limit.
-  size_t old_size = backing_store->byte_length(std::memory_order_seq_cst);
+  size_t old_size = backing_store->byte_length();
   DCHECK_EQ(0, old_size % wasm::kWasmPageSize);
   size_t old_pages = old_size / wasm::kWasmPageSize;
   size_t max_pages = memory_object->is_memory64() ? wasm::max_mem64_pages()
@@ -998,14 +1056,12 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
   const bool must_grow_in_place =
       backing_store->is_shared() || backing_store->has_guard_regions() ||
       backing_store->is_resizable_by_js() || pages == 0;
-  // Disallow growing unshared memories during API interrupts (such as
-  // inspector pauses or debugger stepping). Growing and relocating the memory
-  // backing store at this point would invalidate cached memory base pointers in
-  // compiled loop code, leading to a Use-after-Free, and even in-place growth
-  // of unshared memories would invalidate cached memory sizes in compiled loop
-  // code.
-  if (isolate->is_executing_api_interrupt() && !backing_store->is_shared() &&
-      pages != 0) {
+  // Disallow growing relocatable (movable) memories during API interrupts
+  // (such as inspector pauses or debugger stepping). Growing and relocating
+  // the memory backing store at this point would invalidate cached memory
+  // base pointers in compiled loop code, leading to a Use-after-Free (or
+  // requiring costly reloads if we would chose to allow growing).
+  if (isolate->is_executing_api_interrupt() && !must_grow_in_place) {
     return -1;
   }
   const bool try_grow_in_place =
@@ -1019,7 +1075,7 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
     // There are different limits per platform, thus crash if the correctness
     // fuzzer is running.
     if (v8_flags.correctness_fuzzer_suppressions) {
-      base::FatalNoSecurityImpact("could not grow wasm memory");
+      FATAL("could not grow wasm memory");
     }
     return -1;
   }
@@ -1028,23 +1084,21 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
   if (backing_store->is_shared()) {
     DCHECK(result_inplace.has_value());
     backing_store->BroadcastSharedWasmMemoryGrow(isolate);
-    if (pages > 0) {
-      if (has_old_buffer && !maybe_old_buffer->is_resizable_by_js()) {
-        // Independent of potential concurrent grows in other threads: After we
-        // grew the shared memory, broadcasting should have reset the
-        // ArrayBuffer so we reallocate it on the next access to the `buffer`
-        // property of the Wasm memory.
-        CHECK(IsUndefined(memory_object->array_buffer()));
-      }
-      // Report the grown memory size rounded up to the next power of two to
-      // avoid triggering too many GCs when growing memory in a loop.
-      memory_object->managed_backing_store()->UpdateEstimatedSize(
-          std::bit_ceil(backing_store->byte_length()), isolate);
+    if (has_old_buffer && !maybe_old_buffer->is_resizable_by_js() &&
+        pages > 0) {
+      // Independent of potential concurrent grows in other threads: After we
+      // grew the shared memory, broadcasting should have reset the ArrayBuffer
+      // so we reallocate it on the next access to the `buffer` property of the
+      // Wasm memory.
+      CHECK(IsUndefined(memory_object->array_buffer()));
     }
     // As {old_pages} was read racefully, we return here the synchronized
     // value provided by {GrowWasmMemoryInPlace}, to provide the atomic
     // read-modify-write behavior required by the spec.
-    return static_cast<int32_t>(result_inplace.value());  // success
+    uint32_t result = static_cast<int32_t>(result_inplace.value());
+    memory_object->managed_backing_store()->UpdateEstimatedSize(
+        backing_store->byte_length(), isolate);
+    return result;  // success
   }
 
   size_t new_pages = old_pages + pages;
@@ -1061,12 +1115,8 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
     }
     memory_object->UpdateInstances(isolate);
     DCHECK_EQ(result_inplace.value(), old_pages);
-    if (pages > 0) {
-      // Report the grown memory size rounded up to the next power of two to
-      // avoid triggering too many GCs when growing memory in a loop.
-      memory_object->managed_backing_store()->UpdateEstimatedSize(
-          std::bit_ceil(backing_store->byte_length()), isolate);
-    }
+    memory_object->managed_backing_store()->UpdateEstimatedSize(
+        backing_store->byte_length(), isolate);
     return static_cast<int32_t>(result_inplace.value());  // success
   }
   DCHECK(!has_old_buffer || !maybe_old_buffer->is_resizable_by_js());
@@ -1093,7 +1143,7 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
   if (!new_backing_store) {
     // Crash on out-of-memory if the correctness fuzzer is running.
     if (v8_flags.correctness_fuzzer_suppressions) {
-      base::FatalNoSecurityImpact("could not grow wasm memory");
+      FATAL("could not grow wasm memory");
     }
     // Set the non-determinism flag in the WasmEngine.
     wasm::WasmEngine::set_had_nondeterminism();
@@ -1102,10 +1152,8 @@ int32_t WasmMemoryObject::Grow(Isolate* isolate,
 
   DCHECK_EQ(backing_store.raw(), memory_object->backing_store().raw());
   size_t new_byte_length = new_backing_store->byte_length();
-  // Report the grown memory size rounded up to the next power of two to avoid
-  // triggering too many GCs when growing memory in a loop.
   memory_object->managed_backing_store()->SetManagedObject(
-      std::move(new_backing_store), isolate, std::bit_ceil(new_byte_length));
+      std::move(new_backing_store), isolate, new_byte_length);
 
   if (has_old_buffer) {
     JSArrayBuffer::Detach(maybe_old_buffer, true).Check();
@@ -1311,7 +1359,7 @@ Tagged<Object> ImportedFunctionEntry::maybe_callable() {
 }
 
 Tagged<JSReceiver> ImportedFunctionEntry::callable() {
-  return Cast<JSReceiver>(
+  return TrustedCast<JSReceiver>(
       TrustedCast<WasmImportData>(implicit_arg())->callable());
 }
 
@@ -1345,35 +1393,20 @@ constexpr decltype(WasmTrustedInstanceData::kProtectedFieldNames)
 
 void WasmTrustedInstanceData::SetRawMemory(uint32_t memory_index,
                                            uint8_t* mem_start,
-                                           Address size_or_address) {
+                                           size_t mem_size) {
   CHECK_LT(memory_index, module()->memories.size());
 
-  if (!module()->memories[memory_index].is_shared) {
-    CHECK_LE(size_or_address, module()->memories[memory_index].is_memory64()
-                                  ? wasm::max_mem64_bytes()
-                                  : wasm::max_mem32_bytes());
-  } else {
-    CHECK_NE(size_or_address, kNullAddress);
-    CHECK(IsAligned(size_or_address, alignof(size_t)));
-    // Verify that the shared BackingStore is kept alive in trusted space.
-    CHECK_LT(memory_index, shared_memory_backing_stores()->ulength().value());
-    Tagged<Object> backing_store_obj =
-        shared_memory_backing_stores()->get(memory_index);
-    CHECK_EQ(size_or_address,
-             reinterpret_cast<Address>(
-                 TrustedCast<TrustedManaged<BackingStore>>(backing_store_obj)
-                     ->raw(DisallowGarbageCollection{})
-                     ->byte_length_address()));
-  }
-  // All memory bases and sizes (or addresses of atomic sizes for shared
-  // memories) are stored in a TrustedFixedAddressArray.
+  CHECK_LE(mem_size, module()->memories[memory_index].is_memory64()
+                         ? wasm::max_mem64_bytes()
+                         : wasm::max_mem32_bytes());
+  // All memory bases and sizes are stored in a TrustedFixedAddressArray.
   Tagged<TrustedFixedAddressArray> bases_and_sizes = memory_bases_and_sizes();
   bases_and_sizes->set(memory_index * 2, reinterpret_cast<Address>(mem_start));
-  bases_and_sizes->set(memory_index * 2 + 1, size_or_address);
+  bases_and_sizes->set(memory_index * 2 + 1, mem_size);
   // Memory 0 has fast-access fields.
   if (memory_index == 0) {
     set_memory0_start(mem_start);
-    set_memory0_size_or_address(size_or_address);
+    set_memory0_size(mem_size);
   }
 }
 
@@ -1434,13 +1467,6 @@ DirectHandle<WasmTrustedInstanceData> WasmTrustedInstanceData::New(
       isolate->factory()->NewWasmDispatchTable(0, wasm::kWasmFuncRef);
   DirectHandle<ProtectedFixedArray> empty_protected_fixed_array =
       isolate->factory()->empty_protected_fixed_array();
-  bool has_shared_memory = std::any_of(
-      module->memories.begin(), module->memories.end(),
-      [](const wasm::WasmMemory& mem) { return mem.is_shared.value(); });
-  DirectHandle<ProtectedFixedArray> shared_memory_backing_stores =
-      has_shared_memory
-          ? isolate->factory()->NewProtectedFixedArray(num_memories)
-          : empty_protected_fixed_array;
 
   // Use the same memory estimate as the (untrusted) Managed in
   // WasmModuleObject. This is not security critical, and we at least always
@@ -1498,11 +1524,9 @@ DirectHandle<WasmTrustedInstanceData> WasmTrustedInstanceData::New(
     trusted_data->set_break_on_entry(module_object->script()->break_on_entry());
     trusted_data->InitDataSegmentArrays(native_module.get());
     trusted_data->set_memory0_start(empty_backing_store_buffer);
-    trusted_data->set_memory0_size_or_address(0);
+    trusted_data->set_memory0_size(0);
     trusted_data->set_memory_objects(*memory_objects);
     trusted_data->set_memory_bases_and_sizes(*memory_bases_and_sizes);
-    trusted_data->set_shared_memory_backing_stores(
-        *shared_memory_backing_stores);
 
     for (uint32_t i = 0; i < num_memories; ++i) {
       memory_bases_and_sizes->set(
@@ -1523,6 +1547,17 @@ DirectHandle<WasmTrustedInstanceData> WasmTrustedInstanceData::New(
   instance_object->set_trusted_data(*trusted_data);
   instance_object->set_module_object(*module_object);
   trusted_data->set_instance_object(*instance_object);
+
+  // Insert the new instance into the script's weak list of instances. This
+  // list is used for breakpoints affecting all instances belonging to the
+  // script.
+  DCHECK_EQ(module_object->script()->type(), Script::Type::kWasm);
+  DirectHandle<WeakArrayList> weak_instance_list(
+      module_object->script()->wasm_weak_instance_list(), isolate);
+  weak_instance_list =
+      WeakArrayList::Append(isolate, weak_instance_list,
+                            MaybeObjectDirectHandle::Weak(instance_object));
+  module_object->script()->set_wasm_weak_instance_list(*weak_instance_list);
 
   return trusted_data;
 }
@@ -1961,7 +1996,8 @@ DirectHandle<WasmCustomMap> WasmCustomMap::AllocateUninitialized(
   DirectHandle<Map> rtt_parent{
       Cast<Map>(trusted_data->managed_object_maps()->get(type.describes.index)),
       isolate};
-  DCHECK_EQ(trusted_data->native_context(), isolate->raw_native_context());
+  DirectHandle<NativeContext> context(
+      Cast<NativeContext>(trusted_data->native_context()), isolate);
   // There's always at least one supertype for {rtt_parent}.
   const wasm::TypeDefinition& described_type = module->type(type.describes);
   int num_supertypes = described_type.subtyping_depth + 1;
@@ -2078,7 +2114,8 @@ DirectHandle<WasmCustomMapWrapper> WasmCustomMap::CreateJSWrapper(
 wasm::WasmValue WasmArray::GetElement(uint32_t index) {
   wasm::CanonicalValueType element_type =
       map()->wasm_type_info()->element_type();
-  int element_offset = this->element_offset(index);
+  int element_offset =
+      WasmArray::kHeaderSize + index * element_type.value_kind_size();
   Address element_address = this->field_address(element_offset);
   switch (element_type.kind()) {
 #define CASE_TYPE(value_type, ctype) \
@@ -2348,9 +2385,6 @@ void DispatchTableClear(Tagged<DispatchTable> dispatch_table, int index,
 
 void WasmDispatchTable::Clear(
     int index, WasmDispatchTable::NewOrExistingEntry new_or_existing) {
-  if (new_or_existing == WasmDispatchTable::kExistingEntry) {
-    SBXCHECK(table_type().is_nullable());
-  }
   DispatchTableClear<WasmDispatchTable>(this, index, new_or_existing);
 #if V8_ENABLE_DRUMBRAKE
   if (v8_flags.wasm_jitless &&
@@ -2887,9 +2921,9 @@ std::unique_ptr<char[]> WasmExportedFunction::GetDebugName(
   constexpr const char kPrefix[] = "js-to-wasm:";
   // prefix + parameters + delimiter + returns + zero byte
   size_t len = strlen(kPrefix) + sig->all().size() + 2;
-  auto buffer = base::UniqueArray<char>::New(len);
+  auto buffer = base::OwnedVector<char>::New(len);
   memcpy(buffer.begin(), kPrefix, strlen(kPrefix));
-  PrintSignature(buffer.subspan(strlen(kPrefix)), sig);
+  PrintSignature(buffer.as_vector() + strlen(kPrefix), sig);
   return buffer.ReleaseData();
 }
 
@@ -3031,7 +3065,10 @@ bool WasmExternalFunction::IsWasmExternalFunction(Tagged<Object> object) {
 
 DirectHandle<WasmExceptionTag> WasmExceptionTag::New(Isolate* isolate,
                                                      int index) {
-  return isolate->factory()->New<WasmExceptionTag, AllocationType::kOld>(index);
+  auto result = Cast<WasmExceptionTag>(isolate->factory()->NewStruct(
+      WASM_EXCEPTION_TAG_TYPE, AllocationType::kOld));
+  result->set_index(index);
+  return result;
 }
 
 namespace {
@@ -3363,8 +3400,7 @@ MaybeDirectHandle<Object> JSToWasmObject(Isolate* isolate,
                                          const char** error_message) {
   CanonicalValueType canonical;
   if (unsafe_expected_type.has_index()) {
-    SBXCHECK(module != nullptr &&
-             module->has_type(unsafe_expected_type.ref_index()));
+    SBXCHECK(module->has_type(unsafe_expected_type.ref_index()));
     canonical = module->canonical_type(unsafe_expected_type);
   } else {
     // Some code paths did check this before, but to be on the safe side we
@@ -3376,17 +3412,10 @@ MaybeDirectHandle<Object> JSToWasmObject(Isolate* isolate,
 }
 
 DirectHandle<Object> WasmToJSObject(Isolate* isolate,
-                                    DirectHandle<Object> value,
-                                    UnshareStringsMode unshare_strings) {
+                                    DirectHandle<Object> value) {
   if (IsWasmNull(*value)) {
     return direct_handle(ReadOnlyRoots(isolate).null_value(), isolate);
   }
-#ifdef V8_IS_TSAN
-  if (IsHeapObject(*value) &&
-      HeapLayout::InWritableSharedSpace(Cast<HeapObject>(*value))) {
-    TSAN_ACQUIRE(Cast<HeapObject>(*value).address());
-  }
-#endif
   if (IsWasmFuncRef(*value)) {
     DirectHandle<WasmInternalFunction> internal(
         Cast<WasmFuncRef>(value)->internal(isolate), isolate);
@@ -3398,11 +3427,9 @@ DirectHandle<Object> WasmToJSObject(Isolate* isolate,
     return WasmInternalFunction::GetOrCreateExternal(internal);
   }
   if (IsString(*value)) {
-    if (unshare_strings) {
-      DirectHandle<String> string = Cast<String>(value);
-      if (HeapLayout::InWritableSharedSpace(*string)) {
-        return String::Unshare(isolate, string);
-      }
+    DirectHandle<String> string = Cast<String>(value);
+    if (HeapLayout::InWritableSharedSpace(*string)) {
+      return String::Unshare(isolate, string);
     }
   } else if (IsWasmCustomMap(*value)) {
     DirectHandle<WasmCustomMap> map = Cast<WasmCustomMap>(value);
@@ -3413,11 +3440,19 @@ DirectHandle<Object> WasmToJSObject(Isolate* isolate,
   return value;
 }
 
-// For shared i64 arrays each element needs to be 8-byte aligned for atomic
-// accesses, and shared arrays are allocated using kDoubleAligned. Therefore the
-// shared WasmArray header size must be a multiple of 8 bytes.
+// The WasmArray header is not a multiple of 8 bytes. For shared i64 arrays each
+// element needs to be 8 byte aligned for atomic accesses. Therefore shared
+// arrays use the kDoubleUnaligned alignment. If the header size changes to a
+// multiple of 8 bytes, shared arrays should be allocated using kDoubleAligned
+// instead.
+// Note that for 64 bit no-pointer-compression builds, kDoubleUnAligned performs
+// aligned(!) allocations instead, so we manually align the kHeaderSize there.
+// Needed changes in case the header size changes to a multiple of 8:
+// - objects-inl.h: HeapObject::RequiredAlignment
+// - wasm.tq: WasmAllocateSharedArray_Uninitialized
 // LINT.IfChange
-static_assert(WasmArray::HeaderSize(SharedFlag{true}) % kDoubleSize == 0);
+static_assert(WasmArray::kHeaderSize % kDoubleSize ==
+              (kTaggedSize != kDoubleSize ? 4 : 0));
 // LINT.ThenChange(/src/objects/objects-inl.h, /src/builtins/wasm.tq)
 
 }  // namespace wasm

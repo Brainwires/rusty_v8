@@ -59,25 +59,19 @@ V8_OBJECT class SyntheticModule : public Module {
  private:
   friend class Module;
 
-  template <Status... kStates>
-  using InState = Module::InState<SyntheticModule, kStates...>;
-
   static V8_WARN_UNUSED_RESULT MaybeHandle<Cell> ResolveExport(
-      Isolate* isolate,
-      DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
-                           kEvaluated, kEvaluatedError>>
-          module,
+      Isolate* isolate, DirectHandle<SyntheticModule> module,
       DirectHandle<String> module_specifier, DirectHandle<String> export_name,
       MessageLocation loc, bool must_resolve);
 
   static V8_WARN_UNUSED_RESULT bool PrepareInstantiate(
-      Isolate* isolate, DirectHandle<InState<kPreLinking>> module,
+      Isolate* isolate, DirectHandle<SyntheticModule> module,
       v8::Local<v8::Context> context);
   static V8_WARN_UNUSED_RESULT bool FinishInstantiate(
-      Isolate* isolate, Handle<InState<kPreLinking>> module);
+      Isolate* isolate, DirectHandle<SyntheticModule> module);
 
   static V8_WARN_UNUSED_RESULT MaybeDirectHandle<JSPromise> Evaluate(
-      Isolate* isolate, DirectHandle<InState<kLinked>> module);
+      Isolate* isolate, DirectHandle<SyntheticModule> module);
 
  public:
   TaggedMember<String> name_;

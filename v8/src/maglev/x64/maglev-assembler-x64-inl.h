@@ -738,7 +738,7 @@ inline void MaglevAssembler::Move(Register dst, uint32_t i) {
   MacroAssembler::Move(dst, i);
 }
 
-inline void MaglevAssembler::Move(Register dst, TrustedPointerTag i) {
+inline void MaglevAssembler::Move(Register dst, IndirectPointerTag i) {
   MacroAssembler::Move(dst, i);
 }
 
@@ -1168,7 +1168,8 @@ void MaglevAssembler::JumpIfByte(Condition cc, Register value, int32_t byte,
 }
 
 void MaglevAssembler::Float64SilenceNan(DoubleRegister value) {
-  CanonicalizeNaN(value);
+  Xorpd(kScratchDoubleReg, kScratchDoubleReg);
+  Subsd(value, kScratchDoubleReg);
 }
 
 void MaglevAssembler::Float64ExtractHighWord32(Register dst,

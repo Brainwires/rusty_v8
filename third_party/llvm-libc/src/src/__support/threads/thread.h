@@ -1,14 +1,9 @@
-//===----------------------------------------------------------------------===//
+//===--- A platform independent indirection for a thread class --*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
-//===----------------------------------------------------------------------===//
-///
-/// \file
-/// Platform-independent indirection for a thread class.
-///
 //===----------------------------------------------------------------------===//
 
 #ifndef LLVM_LIBC_SRC___SUPPORT_THREADS_THREAD_H
@@ -142,9 +137,7 @@ struct Thread {
   void wait();
 
   // Return true if this thread is equal to the other thread.
-  constexpr bool operator==(const Thread &other) const {
-    return attrib == other.attrib;
-  }
+  bool operator==(const Thread &other) const;
 
   // Set the name of the thread. Return the error number on error.
   int set_name(const cpp::string_view &name);
@@ -176,10 +169,6 @@ namespace internal {
 void call_atexit_callbacks();
 
 } // namespace internal
-
-using AtExitCallback = void(void *);
-
-int add_thread_atexit_callback(AtExitCallback *callback, void *obj);
 
 LIBC_INLINE Thread current_thread() {
   return Thread(get_current_thread_attrib());

@@ -21,9 +21,8 @@ namespace internal {
 
 ObjectDeserializer::ObjectDeserializer(Isolate* isolate,
                                        const SerializedCodeData* data)
-    : Deserializer(isolate, data->UntrustedPayload(), data->TrustedPayload(),
-                   data->GetMagicNumber(), /* deserializing_user_code */ true,
-                   /* can_rehash */ false) {}
+    : Deserializer(isolate, data->Payload(), data->GetMagicNumber(), true,
+                   false) {}
 
 MaybeDirectHandle<SharedFunctionInfo>
 ObjectDeserializer::DeserializeSharedFunctionInfo(
@@ -44,8 +43,8 @@ MaybeDirectHandle<HeapObject> ObjectDeserializer::Deserialize() {
   HandleScope scope(isolate());
   DirectHandle<HeapObject> result;
   {
-    result = DeserializeUntrustedSection();
-    DeserializeTrustedSection();
+    result = ReadObject();
+    DeserializeDeferredObjects();
     CHECK(new_instruction_stream_objects().empty());
     LinkAllocationSites();
     CHECK(new_maps().empty());
@@ -95,9 +94,8 @@ void ObjectDeserializer::LinkAllocationSites() {
 
 OffThreadObjectDeserializer::OffThreadObjectDeserializer(
     LocalIsolate* isolate, const SerializedCodeData* data)
-    : Deserializer(isolate, data->UntrustedPayload(), data->TrustedPayload(),
-                   data->GetMagicNumber(), /* deserializing_user_code */ true,
-                   /* can_rehash */ false) {}
+    : Deserializer(isolate, data->Payload(), data->GetMagicNumber(), true,
+                   false) {}
 
 MaybeDirectHandle<SharedFunctionInfo>
 OffThreadObjectDeserializer::DeserializeSharedFunctionInfo(
@@ -121,8 +119,8 @@ MaybeDirectHandle<HeapObject> OffThreadObjectDeserializer::Deserialize(
   LocalHandleScope scope(isolate());
   DirectHandle<HeapObject> result;
   {
-    result = DeserializeUntrustedSection();
-    DeserializeTrustedSection();
+    result = ReadObject();
+    DeserializeDeferredObjects();
     CHECK(new_instruction_stream_objects().empty());
     CHECK(new_allocation_sites().empty());
     CHECK(new_maps().empty());

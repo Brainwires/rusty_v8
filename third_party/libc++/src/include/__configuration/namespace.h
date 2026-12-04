@@ -46,20 +46,15 @@
 #  define _LIBCPP_POP_ABI_PRAGMA_DIAGNOSTICS
 #endif
 
-#ifdef _LIBCPP_COMPILER_CLANG_BASED
-#  define _LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS                                                                         \
-    _LIBCPP_PUSH_ABI_PRAGMA_DIAGNOSTICS                                                                                \
-    _Pragma(_LIBCPP_TOSTRING(clang attribute _LibcxxExplicitABIAnnotations.push(                                       \
-        __attribute__((__exclude_from_explicit_instantiation__,                                                        \
-                       __visibility__("hidden"),                                                                       \
-                       __abi_tag__(_LIBCPP_TOSTRING(_LIBCPP_ODR_SIGNATURE)))),                                         \
-        apply_to = function))) _LIBCPP_POP_ABI_PRAGMA_DIAGNOSTICS
+#define _LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS                                                                           \
+  _LIBCPP_PUSH_ABI_PRAGMA_DIAGNOSTICS                                                                                  \
+  _Pragma(_LIBCPP_TOSTRING(clang attribute _LibcxxExplicitABIAnnotations.push(                                         \
+      __attribute__((__exclude_from_explicit_instantiation__,                                                          \
+                     __visibility__("hidden"),                                                                         \
+                     __abi_tag__(_LIBCPP_TOSTRING(_LIBCPP_ODR_SIGNATURE)))),                                           \
+      apply_to = function))) _LIBCPP_POP_ABI_PRAGMA_DIAGNOSTICS
 
-#  define _LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS _Pragma("clang attribute _LibcxxExplicitABIAnnotations.pop")
-#else
-#  define _LIBCPP_END_EXPLICIT_ABI_ANNOTATIONS
-#  define _LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS
-#endif
+#define _LIBCPP_BEGIN_EXPLICIT_ABI_ANNOTATIONS _Pragma("clang attribute _LibcxxExplicitABIAnnotations.pop")
 
 // clang-format off
 

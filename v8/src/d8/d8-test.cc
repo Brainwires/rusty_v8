@@ -108,7 +108,8 @@ class FastCApiObject {
           "Invalid parameter, destination array is too small.");
       return;
     }
-    uint8_t* memory = reinterpret_cast<uint8_t*>(array->GetBuffer()->Data());
+    uint8_t* memory =
+        reinterpret_cast<uint8_t*>(out.As<Uint8Array>()->Buffer()->Data());
     memcpy(memory, source.data, source.length);
   }
 
@@ -381,7 +382,7 @@ class FastCApiObject {
       return 0;
     }
     T* memory = reinterpret_cast<T*>(
-        typed_array_arg.As<TypedArray>()->GetBuffer()->Data());
+        typed_array_arg.As<TypedArray>()->Buffer()->Data());
     size_t length = typed_array_arg.As<TypedArray>()->ByteLength() / sizeof(T);
     double sum = 0;
     for (size_t i = 0; i < length; ++i) {
@@ -414,7 +415,7 @@ class FastCApiObject {
     Local<TypedArray> typed_array_arg = info[0].As<TypedArray>();
     size_t length = typed_array_arg->Length();
 
-    void* data = typed_array_arg->GetBuffer()->GetBackingStore()->Data();
+    void* data = typed_array_arg->Buffer()->GetBackingStore()->Data();
     if (typed_array_arg->IsUint8Array() || typed_array_arg->IsInt32Array() ||
         typed_array_arg->IsUint32Array() ||
         typed_array_arg->IsBigInt64Array() ||
@@ -1093,7 +1094,7 @@ class FastCApiObject {
 
     v8::Local<v8::WasmMemoryObject> wasm_memory =
         mem.As<v8::WasmMemoryObject>();
-    v8::Local<v8::ArrayBufferBase> buffer = wasm_memory->GetBuffer();
+    v8::Local<v8::ArrayBuffer> buffer = wasm_memory->Buffer();
     if (address >= buffer->ByteLength()) {
       isolate->ThrowError("Address out of bounds for Wasm memory.");
       return true;

@@ -27,14 +27,14 @@ class NoDestructor;
 
 // Returns the current stack pointer.
 // TODO(bikineev,1202644): Remove this once base/stack_util.h lands.
-PA_NOINLINE PA_COMPONENT_EXPORT(PARTITION_ALLOC) uintptr_t GetStackPointer();
+PA_NOINLINE PA_COMPONENT_EXPORT(PARTITION_ALLOC) uintptr_t* GetStackPointer();
 // Returns the top of the stack using system API.
-PA_COMPONENT_EXPORT(PARTITION_ALLOC) uintptr_t GetStackTop();
+PA_COMPONENT_EXPORT(PARTITION_ALLOC) void* GetStackTop();
 
 // Interface for stack visitation.
 class StackVisitor {
  public:
-  virtual void VisitStack(uintptr_t stack_ptr, uintptr_t stack_top) = 0;
+  virtual void VisitStack(uintptr_t* stack_ptr, uintptr_t* stack_top) = 0;
 };
 
 // Abstraction over the stack. Supports handling of:
@@ -44,17 +44,17 @@ class StackVisitor {
 class PA_COMPONENT_EXPORT(PARTITION_ALLOC) Stack final {
  public:
   // Sets start of the stack.
-  explicit Stack(uintptr_t stack_top);
+  explicit Stack(void* stack_top);
 
   // Word-aligned iteration of the stack. Flushes callee saved registers and
   // passes the range of the stack on to |visitor|.
   void IteratePointers(StackVisitor* visitor) const;
 
   // Returns the top of the stack.
-  uintptr_t stack_top() const { return stack_top_; }
+  void* stack_top() const { return stack_top_; }
 
  private:
-  uintptr_t stack_top_;
+  void* stack_top_;
 };
 
 // A class to keep stack top pointers through thread creation/destruction.
@@ -63,14 +63,7 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) StackTopRegistry {
   static StackTopRegistry& Get();
   void NotifyThreadCreated();
   void NotifyThreadDestroyed();
-
-  // Overwrites the stack top recorded for the current thread. Unlike
-  // `NotifyThreadCreated()` this succeeds when an entry already exists.
-  // See `MessagePumpAndroid::MaybeUpdatePseudoStackTop()` in
-  // base/message_loop/message_pump_android.cc.
-  void OverwriteCurrentThreadStackTop(uintptr_t stack_top);
-
-  uintptr_t GetCurrentThreadStackTop() const;
+  void* GetCurrentThreadStackTop() const;
 
  private:
   // std::unordered_map is not available inside PartitionAlloc, because
@@ -82,11 +75,11 @@ class PA_COMPONENT_EXPORT(PARTITION_ALLOC) StackTopRegistry {
   // PartitionAlloc with InternalAllocator.
   using StackTops = base::flat_map<
       base::PlatformThreadId,
-      uintptr_t,
+      void*,
       std::less<>,
-      std::vector<std::pair<base::PlatformThreadId, uintptr_t>,
+      std::vector<std::pair<base::PlatformThreadId, void*>,
                   internal::InternalAllocator<
-                      std::pair<base::PlatformThreadId, uintptr_t>>>>;
+                      std::pair<base::PlatformThreadId, void*>>>>;
 
   friend class base::NoDestructor<StackTopRegistry>;
 

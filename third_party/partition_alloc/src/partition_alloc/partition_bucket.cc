@@ -12,7 +12,6 @@
 #include "partition_alloc/address_pool_manager.h"
 #include "partition_alloc/build_config.h"
 #include "partition_alloc/buildflags.h"
-#include "partition_alloc/debug_data_on_stack.h"
 #include "partition_alloc/internal/partition_root_internal.h"
 #include "partition_alloc/oom.h"
 #include "partition_alloc/page_allocator.h"
@@ -31,7 +30,6 @@
 #include "partition_alloc/partition_alloc_config.h"
 #include "partition_alloc/partition_alloc_constants.h"
 #include "partition_alloc/partition_alloc_forward.h"
-#include "partition_alloc/partition_alloc_public_constants.h"
 #include "partition_alloc/partition_direct_map_extent.h"
 #include "partition_alloc/partition_freelist_entry.h"
 #include "partition_alloc/partition_oom.h"
@@ -100,16 +98,13 @@ bool AreAllowedSuperPagesForBRPPool(uintptr_t start, uintptr_t end) {
 //   AreAllowedSuperPagesForBRPPool.
 // - IsAllowedSuperPageForBRPPool (used by AreAllowedSuperPagesForBRPPool) is
 //   designed to not need locking.
-uintptr_t ReserveMemoryFromPool(
-    pool_handle pool,
-    uintptr_t requested_address,
-    size_t requested_size,
-    AddressPoolManager::ReservationLifetime lifetime =
-        AddressPoolManager::ReservationLifetime::kPersistent) {
+uintptr_t ReserveMemoryFromPool(pool_handle pool,
+                                uintptr_t requested_address,
+                                size_t requested_size) {
   PA_DCHECK(!(requested_address % kSuperPageSize));
 
   uintptr_t reserved_address = AddressPoolManager::GetInstance().Reserve(
-      pool, requested_address, requested_size, lifetime);
+      pool, requested_address, requested_size);
 
   // In 32-bit mode, when allocating from BRP pool, verify that the requested
   // allocation honors the block list. Find a better address otherwise.
@@ -195,39 +190,32 @@ SlotSpanMetadata* PartitionDirectMap(PartitionRoot* root,
 
   const bool return_null = ContainsFlags(flags, AllocFlags::kReturnNull);
   if (raw_size > MaxAllocationSize()) [[unlikely]] {
-    const bool allow_giga =
-        ContainsFlags(flags, AllocFlags::kAllowGigaAllocations) &&
-        root->allow_giga_allocations();
-    if (!allow_giga || raw_size > MaxGigaAllocationSize()) {
-      if (return_null) {
-        return nullptr;
-      }
-
-      // The lock is here to protect PA from:
-      // 1. Concurrent calls
-      // 2. Reentrant calls
-      //
-      // This is fine here however, as:
-      // 1. Concurrency: |PartitionRoot::OutOfMemory()| never returns, so the
-      // lock
-      //    will not be re-acquired, which would lead to acting on inconsistent
-      //    data that could have been modified in-between releasing and
-      //    acquiring it.
-      // 2. Reentrancy: This is why we release the lock. On some platforms,
-      //    terminating the process may free() memory, or even possibly try to
-      //    allocate some. Calling free() is fine, but will deadlock since
-      //    |PartitionRoot::lock_| is not recursive.
-      //
-      // Supporting reentrant calls properly is hard, and not a requirement for
-      // PA. However up to that point, we've only *read* data, not *written* to
-      // any state. Reentrant calls are then fine, especially as we don't
-      // continue on this path. The only downside is possibly endless recursion
-      // if the OOM handler allocates and fails to use UncheckedMalloc() or
-      // equivalent, but that's violating the contract of
-      // base::TerminateBecauseOutOfMemory().
-      ScopedUnlockGuard unlock{PartitionRootLock(root)};
-      PartitionExcessiveAllocationSize(raw_size);
+    if (return_null) {
+      return nullptr;
     }
+
+    // The lock is here to protect PA from:
+    // 1. Concurrent calls
+    // 2. Reentrant calls
+    //
+    // This is fine here however, as:
+    // 1. Concurrency: |PartitionRoot::OutOfMemory()| never returns, so the lock
+    //    will not be re-acquired, which would lead to acting on inconsistent
+    //    data that could have been modified in-between releasing and acquiring
+    //    it.
+    // 2. Reentrancy: This is why we release the lock. On some platforms,
+    //    terminating the process may free() memory, or even possibly try to
+    //    allocate some. Calling free() is fine, but will deadlock since
+    //    |PartitionRoot::lock_| is not recursive.
+    //
+    // Supporting reentrant calls properly is hard, and not a requirement for
+    // PA. However up to that point, we've only *read* data, not *written* to
+    // any state. Reentrant calls are then fine, especially as we don't continue
+    // on this path. The only downside is possibly endless recursion if the OOM
+    // handler allocates and fails to use UncheckedMalloc() or equivalent, but
+    // that's violating the contract of base::TerminateBecauseOutOfMemory().
+    ScopedUnlockGuard unlock{PartitionRootLock(root)};
+    PartitionExcessiveAllocationSize(raw_size);
   }
 
   PartitionDirectMapExtent* map_extent = nullptr;
@@ -278,11 +266,7 @@ SlotSpanMetadata* PartitionDirectMap(PartitionRoot* root,
 #if !PA_BUILDFLAG(HAS_64_BIT_POINTERS)
       ScopedSyscallTimer timer{root};
 #endif
-      // Contrary to bucketed allocations, direct-mapped ones are actually
-      // decommitted from the GigaCage.
-      reservation_start = ReserveMemoryFromPool(
-          pool, 0, reservation_size,
-          AddressPoolManager::ReservationLifetime::kTransient);
+      reservation_start = ReserveMemoryFromPool(pool, 0, reservation_size);
     }
     if (!reservation_start) [[unlikely]] {
       if (return_null) {
@@ -586,7 +570,7 @@ uint8_t ComputeSystemPagesPerSlotSpan(size_t slot_size,
   return ComputeSystemPagesPerSlotSpanInternal(slot_size);
 }
 
-void PartitionBucket::Init(size_t new_slot_size) {
+void PartitionBucket::Init(uint32_t new_slot_size) {
   slot_size = new_slot_size;
   slot_size_reciprocal = kReciprocalMask / new_slot_size + 1;
   active_slot_spans_head = SlotSpanMetadata::get_sentinel_slot_span_non_const();
@@ -744,8 +728,7 @@ uintptr_t PartitionBucket::AllocNewSuperPageSpan(PartitionRoot* root,
   uintptr_t requested_address = root->next_super_page_;
   pool_handle pool = root->ChoosePool();
   uintptr_t super_page_span_start = ReserveMemoryFromPool(
-      pool, requested_address, super_page_count * kSuperPageSize,
-      AddressPoolManager::ReservationLifetime::kPersistent);
+      pool, requested_address, super_page_count * kSuperPageSize);
   if (!super_page_span_start) [[unlikely]] {
     if (ContainsFlags(flags, AllocFlags::kReturnNull)) {
       return 0;

@@ -211,12 +211,6 @@ declare_args() {
   # compiler config.
   is_wexit_time_destructors_default = build_with_chromium
 
-  # Enable Clang's -Wlifetime-safety-permissive warnings in chromium_code.
-  # https://clang.llvm.org/docs/LifetimeSafety.html
-  # TODO(crbug.com/570169685): Enable by default once baseline warnings are
-  # fixed.
-  enable_lifetime_safety_warnings = false
-
   # Limits the debuginfo that gets generated in "minimal symbols" mode to just
   # line tables. This flag only has any effect when `symbol_level` is set to 1.
   line_tables_only = false
@@ -2126,7 +2120,6 @@ config("default_clippy_lints") {
     "-Wclippy::all",
 
     # Additional lints that we enable beyond the defaults
-    "-Wclippy::missing_safety_doc",
     "-Wclippy::undocumented_unsafe_blocks",
 
     # Lints disabled during the initial rollout period (when any objection
@@ -2136,7 +2129,7 @@ config("default_clippy_lints") {
     # TODO(crbug.com/534628766): Fix and re-enable.
     "-Aclippy::chunks_exact_to_as_chunks",
 
-    # TODO(crbug.com/573308406): Fix and re-enable.
+    # TODO(crbug.com/556789085): Fix and re-enable.
     "-Aclippy::needless_range_loop",
   ]
 }
@@ -2292,7 +2285,6 @@ config("chromium_code") {
 
   configs = [
     ":default_warnings",
-    ":lifetime_safety",
     ":noshadowing",
   ]
   if (treat_warnings_as_errors) {
@@ -2474,16 +2466,6 @@ config("no_exceptions") {
 config("wglobal_constructors") {
   if (is_clang) {
     cflags = [ "-Wglobal-constructors" ]
-  }
-}
-
-# Enables Clang's compile-time lifetime safety analysis
-# (-Wlifetime-safety-permissive).
-# See: https://clang.llvm.org/docs/LifetimeSafety.html
-config("lifetime_safety") {
-  if (is_clang && enable_lifetime_safety_warnings) {
-    cflags_cc = [ "-Wlifetime-safety-permissive" ]
-    cflags_objcc = cflags_cc
   }
 }
 

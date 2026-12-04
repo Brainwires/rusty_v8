@@ -53,10 +53,7 @@ void SyntheticModule::SetExportStrict(Isolate* isolate,
 // Implements Synthetic Module Record's ResolveExport concrete method:
 // https://heycam.github.io/webidl/#smr-resolveexport
 MaybeHandle<Cell> SyntheticModule::ResolveExport(
-    Isolate* isolate,
-    DirectHandle<InState<kPreLinking, kLinking, kLinked, kEvaluatingAsync,
-                         kEvaluated, kEvaluatedError>>
-        module,
+    Isolate* isolate, DirectHandle<SyntheticModule> module,
     DirectHandle<String> module_specifier, DirectHandle<String> export_name,
     MessageLocation loc, bool must_resolve) {
   Handle<Object> object(module->exports()->Lookup(export_name), isolate);
@@ -73,9 +70,9 @@ MaybeHandle<Cell> SyntheticModule::ResolveExport(
 
 // Implements Synthetic Module Record's Instantiate concrete method :
 // https://heycam.github.io/webidl/#smr-instantiate
-bool SyntheticModule::PrepareInstantiate(
-    Isolate* isolate, DirectHandle<InState<kPreLinking>> module,
-    v8::Local<v8::Context> context) {
+bool SyntheticModule::PrepareInstantiate(Isolate* isolate,
+                                         DirectHandle<SyntheticModule> module,
+                                         v8::Local<v8::Context> context) {
   Handle<ObjectHashTable> exports(module->exports(), isolate);
   DirectHandle<FixedArray> export_names(module->export_names(), isolate);
   // Spec step 7: For each export_name in module->export_names...
@@ -96,13 +93,13 @@ bool SyntheticModule::PrepareInstantiate(
 // as there are no imports or indirect exports to resolve;
 // just update status.
 bool SyntheticModule::FinishInstantiate(Isolate* isolate,
-                                        Handle<InState<kPreLinking>> module) {
-  Handle<InState<kLinked>> linked = TransitionStatus<kLinked>(module);
+                                        DirectHandle<SyntheticModule> module) {
+  module->SetStatus(kLinked);
 
   // Ensure that if the namespace binding was created it is not empty.
-  if (!IsUndefined(linked->module_namespace())) {
-    Module::GetModuleNamespace(isolate, linked);
-    DCHECK(!IsUndefined(Cast<Cell>(linked->module_namespace())->value()));
+  if (!IsUndefined(module->module_namespace())) {
+    Module::GetModuleNamespace(isolate, handle(*module, isolate));
+    DCHECK(!IsUndefined(Cast<Cell>(module->module_namespace())->value()));
   }
 
   return true;
@@ -120,36 +117,28 @@ bool SyntheticModule::FinishInstantiate(Isolate* isolate,
 // deprecated overload is gone.
 DISABLE_CFI_ICALL
 MaybeDirectHandle<JSPromise> SyntheticModule::Evaluate(
-    Isolate* isolate, DirectHandle<InState<kLinked>> module) {
-  // Module::Evaluate returns the top-level capability of an already evaluated
-  // or errored synthetic module.
-  DirectHandle<InState<kEvaluating>> evaluating =
-      TransitionStatus<kEvaluating>(module);
+    Isolate* isolate, DirectHandle<SyntheticModule> module) {
+  module->SetStatus(kEvaluating);
 
   v8::Module::SyntheticModuleEvaluationSteps evaluation_steps =
       FUNCTION_CAST<v8::Module::SyntheticModuleEvaluationSteps>(
-          evaluating->evaluation_steps()
-              ->foreign_address<kSyntheticModuleTag>());
+          module->evaluation_steps()->foreign_address<kSyntheticModuleTag>());
   // Deliberately received as a v8::Local<v8::Value>: the deprecated callback
   // signature only promises a Promise, it doesn't guarantee one.
   v8::Local<v8::Value> result;
   if (!evaluation_steps(Utils::ToLocal(isolate->native_context()),
-                        Utils::ToLocal(DirectHandle<Module>(evaluating)))
+                        Utils::ToLocal(Cast<Module>(module)))
            .ToLocal(&result)) {
-    RecordError(isolate, evaluating,
-                direct_handle(isolate->exception(), isolate));
+    module->RecordError(isolate, isolate->exception());
     return MaybeDirectHandle<JSPromise>();
   }
+
+  module->SetStatus(kEvaluated);
 
   DirectHandle<Object> result_from_callback = Utils::OpenDirectHandle(*result);
   CHECK(IsJSPromise(*result_from_callback));
   DirectHandle<JSPromise> capability = Cast<JSPromise>(result_from_callback);
-  // The API contract is that the evaluation steps return a resolved promise on
-  // success; the module's capability must settle with its status.
-  DCHECK_EQ(capability->status(), Promise::kFulfilled);
-  DirectHandle<InState<kEvaluated>> evaluated =
-      TransitionStatus<kEvaluated>(evaluating);
-  evaluated->set_top_level_capability(*capability);
+  module->set_top_level_capability(*capability);
   return capability;
 }
 

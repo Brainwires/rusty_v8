@@ -203,7 +203,7 @@ using AccessorNameSetterCallbackV2 =
              const PropertyCallbackInfo<Boolean>& info);
 // TODO(https://crbug.com/348660658): deprecate and remove.
 using AccessorNameSetterCallback  //
-    V8_DEPRECATED("Use AccessorNameSetterCallbackV2 instead.") =
+    V8_DEPRECATE_SOON("Use AccessorNameSetterCallbackV2 instead.") =
         void (*)(Local<Name> property, Local<Value> value,
                  const PropertyCallbackInfo<void>& info);
 
@@ -426,7 +426,7 @@ class V8_EXPORT Object : public Value {
       Local<Context> context, Local<Name> name,
       AccessorNameGetterCallback getter,
       AccessorNameSetterCallbackV2 setter = nullptr,
-      Local<Data> data = Local<Data>(), PropertyAttribute attributes = None,
+      Local<Value> data = Local<Value>(), PropertyAttribute attributes = None,
       SideEffectType getter_side_effect_type = SideEffectType::kHasSideEffect,
       SideEffectType setter_side_effect_type = SideEffectType::kHasSideEffect);
 

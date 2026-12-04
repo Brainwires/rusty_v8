@@ -32,8 +32,8 @@
 #include "src/objects/string.h"
 #include "src/sandbox/check.h"
 #include "src/sandbox/external-pointer-inl.h"
+#include "src/sandbox/indirect-pointer-tag.h"
 #include "src/sandbox/js-dispatch-table-inl.h"
-#include "src/sandbox/trusted-pointer-tag.h"
 
 // Has to be the last include (doesn't have include guards):
 #include "src/objects/object-macros.h"
@@ -279,6 +279,7 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitExternalPointer(
   if (maybe_extension) {
     ArrayBufferExtension* extension =
         reinterpret_cast<ArrayBufferExtension*>(maybe_extension);
+    extension->InitializationBarrier();
 #ifdef V8_COMPRESS_POINTERS
     SBXCHECK_EQ(space == heap_->young_external_pointer_space()
                     ? ArrayBufferExtension::Age::kYoung
@@ -313,10 +314,11 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitCppHeapPointer(
 }
 
 template <typename ConcreteVisitor>
-void MarkingVisitorBase<ConcreteVisitor>::VisitTrustedPointer(
-    Tagged<HeapObject> host, TrustedPointerSlot slot, TrustedPointerMode mode) {
+void MarkingVisitorBase<ConcreteVisitor>::VisitIndirectPointer(
+    Tagged<HeapObject> host, IndirectPointerSlot slot,
+    IndirectPointerMode mode) {
 #ifdef V8_ENABLE_SANDBOX
-  if (mode == TrustedPointerMode::kStrong) {
+  if (mode == IndirectPointerMode::kStrong) {
     // Load the referenced object (if the slot is initialized) and mark it as
     // alive if necessary. Indirect pointers never have to be added to a
     // remembered set because the referenced object will update the pointer
@@ -341,7 +343,7 @@ void MarkingVisitorBase<ConcreteVisitor>::VisitTrustedPointer(
 
 template <typename ConcreteVisitor>
 void MarkingVisitorBase<ConcreteVisitor>::VisitTrustedPointerTableEntry(
-    Tagged<HeapObject> host, TrustedPointerSlot slot) {
+    Tagged<HeapObject> host, IndirectPointerSlot slot) {
   concrete_visitor()->MarkPointerTableEntry(host, slot);
 }
 
@@ -479,12 +481,12 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitSharedFunctionInfo(
     // If the SharedFunctionInfo doesn't have old bytecode visit the function
     // data strongly.
 #ifdef V8_ENABLE_SANDBOX
-    VisitTrustedPointer(
+    VisitIndirectPointer(
         shared_info,
-        shared_info->RawTrustedPointerField(
+        shared_info->RawIndirectPointerField(
             offsetof(SharedFunctionInfo, trusted_function_data_),
-            SharedFunctionInfo::kTrustedDataTrustedPointerRange),
-        TrustedPointerMode::kStrong);
+            SharedFunctionInfo::kTrustedDataIndirectPointerRange),
+        IndirectPointerMode::kStrong);
 #else
     VisitPointer(shared_info, shared_info->RawField(offsetof(
                                   SharedFunctionInfo, trusted_function_data_)));
@@ -845,15 +847,15 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitTransitionArray(
 
 template <typename ConcreteVisitor>
 void FullMarkingVisitorBase<ConcreteVisitor>::MarkPointerTableEntry(
-    Tagged<HeapObject> host, TrustedPointerSlot slot) {
+    Tagged<HeapObject> host, IndirectPointerSlot slot) {
 #ifdef V8_ENABLE_SANDBOX
-  TrustedPointerTagRange tag_range = slot.tag_range();
+  IndirectPointerTagRange tag_range = slot.tag_range();
 
-  TrustedPointerHandle handle = slot.Relaxed_LoadHandle();
+  IndirectPointerHandle handle = slot.Relaxed_LoadHandle();
 
   // We must not see an uninitialized 'self' indirect pointer as we might
   // otherwise fail to mark the table entry as alive.
-  DCHECK_NE(handle, kNullTrustedPointerHandle);
+  DCHECK_NE(handle, kNullIndirectPointerHandle);
 
   const bool use_shared_table = IsSharedTrustedPointerType(tag_range);
   DCHECK_EQ(use_shared_table, HeapLayout::InWritableSharedSpace(host));

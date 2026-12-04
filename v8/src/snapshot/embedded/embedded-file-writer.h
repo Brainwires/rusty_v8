@@ -5,7 +5,6 @@
 #ifndef V8_SNAPSHOT_EMBEDDED_EMBEDDED_FILE_WRITER_H_
 #define V8_SNAPSHOT_EMBEDDED_EMBEDDED_FILE_WRITER_H_
 
-#include <array>
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
@@ -126,17 +125,19 @@ class EmbeddedFileWriter : public EmbeddedFileWriterInterface {
   static constexpr int kTemporaryStringLength = 256;
 
   std::string EmbeddedBlobCodeSymbol() const {
-    std::array<char, kTemporaryStringLength> embedded_blob_code_symbol;
+    base::EmbeddedVector<char, kTemporaryStringLength>
+        embedded_blob_code_symbol;
     base::SNPrintF(embedded_blob_code_symbol, "v8_%s_embedded_blob_code_",
                    embedded_variant_);
-    return std::string{embedded_blob_code_symbol.data()};
+    return std::string{embedded_blob_code_symbol.begin()};
   }
 
   std::string EmbeddedBlobDataSymbol() const {
-    std::array<char, kTemporaryStringLength> embedded_blob_data_symbol;
+    base::EmbeddedVector<char, kTemporaryStringLength>
+        embedded_blob_data_symbol;
     base::SNPrintF(embedded_blob_data_symbol, "v8_%s_embedded_blob_data_",
                    embedded_variant_);
-    return std::string{embedded_blob_data_symbol.data()};
+    return std::string{embedded_blob_data_symbol.begin()};
   }
 
   void WriteDataSection(PlatformEmbeddedFileWriterBase* w,

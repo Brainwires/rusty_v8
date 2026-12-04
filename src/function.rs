@@ -617,7 +617,7 @@ where
 pub(crate) type NamedSetterCallbackForAccessor = unsafe extern "C" fn(
   SealedLocal<Name>,
   SealedLocal<Value>,
-  *const PropertyCallbackInfo<()>,
+  *const PropertyCallbackInfo<Boolean>,
 );
 
 impl<F> MapFnFrom<F> for NamedSetterCallbackForAccessor
@@ -628,13 +628,13 @@ where
       Local<'s, Name>,
       Local<'s, Value>,
       PropertyCallbackArguments<'s>,
-      ReturnValue<()>,
+      ReturnValue<Boolean>,
     ),
 {
   fn mapping() -> Self {
     let f = |key: SealedLocal<Name>,
              value: SealedLocal<Value>,
-             info: *const PropertyCallbackInfo<()>| {
+             info: *const PropertyCallbackInfo<Boolean>| {
       let info = unsafe { &*info };
       callback_scope!(unsafe scope, info);
       let key = unsafe { scope.unseal(key) };
@@ -912,7 +912,7 @@ where
 
 /// A builder to construct the properties of a Function or FunctionTemplate.
 pub struct FunctionBuilder<'s, T> {
-  pub(crate) callback: Option<FunctionCallback>,
+  pub(crate) callback: FunctionCallback,
   pub(crate) data: Option<Local<'s, Value>>,
   pub(crate) signature: Option<Local<'s, Signature>>,
   pub(crate) length: i32,
@@ -930,13 +930,6 @@ impl<'s, T> FunctionBuilder<'s, T> {
 
   #[inline(always)]
   pub fn new_raw(callback: FunctionCallback) -> Self {
-    Self::new_raw_optional(Some(callback))
-  }
-
-  /// Create a new FunctionBuilder, optionally without a callback. V8 only
-  /// accepts a missing callback when building a `FunctionTemplate`.
-  #[inline(always)]
-  pub(crate) fn new_raw_optional(callback: Option<FunctionCallback>) -> Self {
     Self {
       callback,
       data: None,
@@ -991,7 +984,7 @@ impl<'s> FunctionBuilder<'s, Function> {
       scope.cast_local(|sd| {
         v8__Function__New(
           sd.get_current_context(),
-          self.callback.unwrap(),
+          self.callback,
           self.data.map_or_else(null, |p| &*p),
           self.length,
           self.constructor_behavior,

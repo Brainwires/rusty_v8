@@ -73,8 +73,7 @@ class KeyAccumulator final {
   // Does not throw for uninitialized exports in module namespace objects, so
   // this has to be checked separately.
   static Handle<FixedArray> GetOwnEnumPropertyKeys(
-      Isolate* isolate, DirectHandle<JSObject> object,
-      bool& is_from_enum_cache);
+      Isolate* isolate, DirectHandle<JSObject> object);
 
   V8_WARN_UNUSED_RESULT ExceptionStatus
   AddKey(Tagged<Object> key, AddKeyConversion convert = DO_NOT_CONVERT);
@@ -120,15 +119,15 @@ class KeyAccumulator final {
 
   V8_WARN_UNUSED_RESULT ExceptionStatus FilterForEnumerableProperties(
       PropertyCallbackArguments& args,
-      DirectHandle<InterceptorInfo> interceptor, DirectHandle<JSArray> result,
+      DirectHandle<InterceptorInfo> interceptor, DirectHandle<JSObject> result,
       IndexedOrNamed type);
 
   Maybe<bool> AddKeysFromJSProxy(DirectHandle<JSProxy> proxy,
                                  DirectHandle<FixedArray> keys);
   V8_WARN_UNUSED_RESULT ExceptionStatus AddKeys(DirectHandle<FixedArray> array,
                                                 AddKeyConversion convert);
-  V8_WARN_UNUSED_RESULT ExceptionStatus AddKeys(DirectHandle<JSArray> array,
-                                                AddKeyConversion convert);
+  V8_WARN_UNUSED_RESULT ExceptionStatus
+  AddKeys(DirectHandle<JSObject> array_like, AddKeyConversion convert);
 
   bool IsShadowed(DirectHandle<Object> key);
   bool HasShadowingKeys();
@@ -192,15 +191,13 @@ class FastKeyAccumulator {
   FastKeyAccumulator(const FastKeyAccumulator&) = delete;
   FastKeyAccumulator& operator=(const FastKeyAccumulator&) = delete;
 
-  bool has_initialized_and_usable_enum_cache() {
-    return has_initialized_and_usable_enum_cache_;
-  }
+  bool is_receiver_simple_enum() { return is_receiver_simple_enum_; }
   bool has_empty_prototype() { return has_empty_prototype_; }
   bool may_have_elements() { return may_have_elements_; }
   bool MayHaveSymbols();
 
-  MaybeHandle<FixedArray> GetKeys(GetKeysConversion convert,
-                                  bool& is_from_enum_cache);
+  MaybeHandle<FixedArray> GetKeys(
+      GetKeysConversion convert = GetKeysConversion::kKeepNumbers);
 
   // Initialize the enum cache for a map with all of the following:
   //   - uninitialized enum length
@@ -217,14 +214,12 @@ class FastKeyAccumulator {
 
  private:
   void Prepare();
-  MaybeHandle<FixedArray> GetKeysFast(GetKeysConversion convert,
-                                      bool& is_from_enum_cache);
+  MaybeHandle<FixedArray> GetKeysFast(GetKeysConversion convert);
   MaybeHandle<FixedArray> GetKeysSlow(GetKeysConversion convert);
   MaybeHandle<FixedArray> GetKeysWithPrototypeInfoCache(
-      GetKeysConversion convert, bool& is_from_enum_cache);
+      GetKeysConversion convert);
 
-  MaybeHandle<FixedArray> GetOwnKeysWithUninitializedEnumLength(
-      bool& is_from_enum_cache);
+  MaybeHandle<FixedArray> GetOwnKeysWithUninitializedEnumLength();
 
   bool MayHaveElements(Tagged<JSReceiver> receiver);
   bool TryPrototypeInfoCache(DirectHandle<JSReceiver> receiver);
@@ -238,7 +233,7 @@ class FastKeyAccumulator {
   PropertyFilter filter_;
   bool is_for_in_ = false;
   bool skip_indices_ = false;
-  bool has_initialized_and_usable_enum_cache_ = false;
+  bool is_receiver_simple_enum_ = false;
   bool has_empty_prototype_ = false;
   bool may_have_elements_ = true;
   bool has_prototype_info_cache_ = false;

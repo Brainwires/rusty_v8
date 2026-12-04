@@ -8,7 +8,7 @@ Subject: [PATCH 1/4] Remove googletest visibility workaround in BUILD.gn
  1 file changed, 18 deletions(-)
 
 diff --git a/third_party/googletest/BUILD.gn b/third_party/googletest/BUILD.gn
-index 1cf84b3d8f4..0918a496069 100644
+index 1cf84b3d..0918a496 100644
 --- a/third_party/googletest/BUILD.gn
 +++ b/third_party/googletest/BUILD.gn
 @@ -2,8 +2,6 @@

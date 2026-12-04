@@ -19,18 +19,18 @@ HandleType<SwissNameDictionary> SwissNameDictionary::DeleteEntry(
     Isolate* isolate, HandleType<SwissNameDictionary> table,
     InternalIndex entry) {
   // GetCtrl() does the bounds check.
-  DCHECK(IsFull(table->GetCtrl(entry.as_uint32())));
+  DCHECK(IsFull(table->GetCtrl(entry.as_int())));
 
-  uint32_t i = entry.as_uint32();
+  int i = entry.as_int();
 
   table->SetCtrl(i, Ctrl::kDeleted);
   table->ClearDataTableEntry(isolate, i);
   // We leave the PropertyDetails unchanged because they are not relevant for
   // GC.
 
-  uint32_t nof = table->NumberOfElements();
+  int nof = table->NumberOfElements();
   table->SetNumberOfElements(nof - 1);
-  uint32_t nod = table->NumberOfDeletedElements();
+  int nod = table->NumberOfDeletedElements();
   table->SetNumberOfDeletedElements(nod + 1);
 
   // TODO(v8:11388) Abseil's flat_hash_map doesn't shrink on deletion, but may
@@ -47,7 +47,7 @@ template <typename IsolateT, template <typename> typename HandleType>
                                  DirectHandle<SwissNameDictionary>>)
 HandleType<SwissNameDictionary> SwissNameDictionary::Rehash(
     IsolateT* isolate, HandleType<SwissNameDictionary> table,
-    uint32_t new_capacity) {
+    int new_capacity) {
   DCHECK(IsValidCapacity(new_capacity));
   DCHECK_LE(table->NumberOfElements(), MaxUsableCapacity(new_capacity));
   ReadOnlyRoots roots(isolate);
@@ -60,11 +60,10 @@ HandleType<SwissNameDictionary> SwissNameDictionary::Rehash(
 
   DisallowHeapAllocation no_gc;
 
-  uint32_t new_enum_index = 0;
+  int new_enum_index = 0;
   new_table->SetNumberOfElements(table->NumberOfElements());
-  for (uint32_t enum_index = 0; enum_index < table->UsedCapacity();
-       ++enum_index) {
-    uint32_t entry = table->EntryForEnumerationIndex(enum_index);
+  for (int enum_index = 0; enum_index < table->UsedCapacity(); ++enum_index) {
+    int entry = table->EntryForEnumerationIndex(enum_index);
 
     Tagged<Object> key;
 
@@ -72,8 +71,7 @@ HandleType<SwissNameDictionary> SwissNameDictionary::Rehash(
       Tagged<Object> value = table->ValueAtRaw(entry);
       PropertyDetails details = table->DetailsAt(entry);
 
-      uint32_t new_entry =
-          new_table->AddInternal(Cast<Name>(key), value, details);
+      int new_entry = new_table->AddInternal(Cast<Name>(key), value, details);
 
       // TODO(v8::11388) Investigate ways of hoisting the branching needed to
       // select the correct meta table entry size (based on the capacity of the
@@ -95,12 +93,12 @@ bool SwissNameDictionary::EqualsForTesting(Tagged<SwissNameDictionary> other) {
     return false;
   }
 
-  for (uint32_t i = 0; i < Capacity() + kGroupWidth; i++) {
+  for (int i = 0; i < Capacity() + kGroupWidth; i++) {
     if (CtrlTable()[i] != other->CtrlTable()[i]) {
       return false;
     }
   }
-  for (uint32_t i = 0; i < Capacity(); i++) {
+  for (int i = 0; i < Capacity(); i++) {
     if (KeyAt(i) != other->KeyAt(i) || ValueAtRaw(i) != other->ValueAtRaw(i)) {
       return false;
     }
@@ -108,7 +106,7 @@ bool SwissNameDictionary::EqualsForTesting(Tagged<SwissNameDictionary> other) {
       if (DetailsAt(i) != other->DetailsAt(i)) return false;
     }
   }
-  for (uint32_t i = 0; i < UsedCapacity(); i++) {
+  for (int i = 0; i < UsedCapacity(); i++) {
     if (EntryForEnumerationIndex(i) != other->EntryForEnumerationIndex(i)) {
       return false;
     }
@@ -128,8 +126,8 @@ DirectHandle<SwissNameDictionary> SwissNameDictionary::ShallowCopy(
     return table;
   }
 
-  uint32_t capacity = table->Capacity();
-  uint32_t used_capacity = table->UsedCapacity();
+  int capacity = table->Capacity();
+  int used_capacity = table->UsedCapacity();
 
   DirectHandle<SwissNameDictionary> new_table =
       isolate->factory()->NewSwissNameDictionaryWithCapacity(
@@ -155,7 +153,7 @@ DirectHandle<SwissNameDictionary> SwissNameDictionary::ShallowCopy(
     DCHECK_EQ(UPDATE_WRITE_BARRIER, *mode);
 
     // We may have to trigger write barriers when copying the data table.
-    for (uint32_t i = 0; i < capacity; ++i) {
+    for (int i = 0; i < capacity; ++i) {
       Tagged<Object> key = table->KeyAt(i);
       Tagged<Object> value = table->ValueAtRaw(i);
 
@@ -171,7 +169,7 @@ DirectHandle<SwissNameDictionary> SwissNameDictionary::ShallowCopy(
   }
 
   // PropertyDetails table may contain uninitialized data for unused slots.
-  for (uint32_t i = 0; i < capacity; ++i) {
+  for (int i = 0; i < capacity; ++i) {
     if (IsFull(table->GetCtrl(i))) {
       new_table->DetailsAtPut(i, table->DetailsAt(i));
     }
@@ -179,9 +177,8 @@ DirectHandle<SwissNameDictionary> SwissNameDictionary::ShallowCopy(
 
   // Meta table is only initialized for the first 2 + UsedCapacity() entries,
   // where size of each entry depends on table capacity.
-  uint32_t size_per_meta_table_entry = MetaTableSizePerEntryFor(capacity);
-  uint32_t meta_table_used_bytes =
-      (2 + used_capacity) * size_per_meta_table_entry;
+  int size_per_meta_table_entry = MetaTableSizePerEntryFor(capacity);
+  int meta_table_used_bytes = (2 + used_capacity) * size_per_meta_table_entry;
   MemCopy(new_table->meta_table()->begin(), table->meta_table()->begin(),
           meta_table_used_bytes);
 
@@ -201,10 +198,10 @@ HandleType<SwissNameDictionary> SwissNameDictionary::Shrink(
   // table. Abseil's heuristic doesn't take the number of deleted elements into
   // account, because it doesn't track that.
 
-  uint32_t nof = table->NumberOfElements();
-  uint32_t capacity = table->Capacity();
+  int nof = table->NumberOfElements();
+  int capacity = table->Capacity();
   if (nof >= (capacity >> 2)) return table;
-  uint32_t new_capacity = std::max(capacity / 2, kInitialCapacity);
+  int new_capacity = std::max(capacity / 2, kInitialCapacity);
   return Rehash(isolate, table, new_capacity);
 }
 
@@ -238,9 +235,9 @@ void SwissNameDictionary::Rehash(IsolateT* isolate) {
   std::vector<Entry> data(NumberOfElements(), dummy);
 
   ReadOnlyRoots roots(isolate);
-  uint32_t data_index = 0;
-  for (uint32_t enum_index = 0; enum_index < UsedCapacity(); ++enum_index) {
-    uint32_t entry = EntryForEnumerationIndex(enum_index);
+  int data_index = 0;
+  for (int enum_index = 0; enum_index < UsedCapacity(); ++enum_index) {
+    int entry = EntryForEnumerationIndex(enum_index);
     Tagged<Object> key;
     if (!ToKey(roots, entry, &key)) continue;
 
@@ -250,10 +247,10 @@ void SwissNameDictionary::Rehash(IsolateT* isolate) {
 
   Initialize(isolate, meta_table(), Capacity());
 
-  uint32_t new_enum_index = 0;
-  SetNumberOfElements(static_cast<uint32_t>(data.size()));
+  int new_enum_index = 0;
+  SetNumberOfElements(static_cast<int>(data.size()));
   for (Entry& e : data) {
-    uint32_t new_entry = AddInternal(e.key, e.value, e.details);
+    int new_entry = AddInternal(e.key, e.value, e.details);
 
     // TODO(v8::11388) Investigate ways of hoisting the branching needed to
     // select the correct meta table entry size (based on the capacity of the
@@ -312,9 +309,9 @@ static_assert(SwissNameDictionary::MaxUsableCapacity(
               std::numeric_limits<uint16_t>::max());
 
 template V8_EXPORT_PRIVATE void SwissNameDictionary::Initialize(
-    Isolate* isolate, Tagged<ByteArray> meta_table, uint32_t capacity);
+    Isolate* isolate, Tagged<ByteArray> meta_table, int capacity);
 template V8_EXPORT_PRIVATE void SwissNameDictionary::Initialize(
-    LocalIsolate* isolate, Tagged<ByteArray> meta_table, uint32_t capacity);
+    LocalIsolate* isolate, Tagged<ByteArray> meta_table, int capacity);
 
 template V8_EXPORT_PRIVATE DirectHandle<SwissNameDictionary>
 SwissNameDictionary::DeleteEntry(Isolate* isolate,
@@ -328,19 +325,19 @@ SwissNameDictionary::DeleteEntry(Isolate* isolate,
 template V8_EXPORT_PRIVATE DirectHandle<SwissNameDictionary>
 SwissNameDictionary::Rehash(LocalIsolate* isolate,
                             DirectHandle<SwissNameDictionary> table,
-                            uint32_t new_capacity);
+                            int new_capacity);
 template V8_EXPORT_PRIVATE DirectHandle<SwissNameDictionary>
 SwissNameDictionary::Rehash(Isolate* isolate,
                             DirectHandle<SwissNameDictionary> table,
-                            uint32_t new_capacity);
+                            int new_capacity);
 template V8_EXPORT_PRIVATE IndirectHandle<SwissNameDictionary>
 SwissNameDictionary::Rehash(LocalIsolate* isolate,
                             IndirectHandle<SwissNameDictionary> table,
-                            uint32_t new_capacity);
+                            int new_capacity);
 template V8_EXPORT_PRIVATE IndirectHandle<SwissNameDictionary>
 SwissNameDictionary::Rehash(Isolate* isolate,
                             IndirectHandle<SwissNameDictionary> table,
-                            uint32_t new_capacity);
+                            int new_capacity);
 
 template V8_EXPORT_PRIVATE void SwissNameDictionary::Rehash(
     LocalIsolate* isolate);
@@ -353,8 +350,8 @@ template V8_EXPORT_PRIVATE IndirectHandle<SwissNameDictionary>
 SwissNameDictionary::Shrink(Isolate* isolate,
                             IndirectHandle<SwissNameDictionary> table);
 
-constexpr uint32_t SwissNameDictionary::kInitialCapacity;
-constexpr uint32_t SwissNameDictionary::kGroupWidth;
+constexpr int SwissNameDictionary::kInitialCapacity;
+constexpr int SwissNameDictionary::kGroupWidth;
 
 }  // namespace internal
 }  // namespace v8

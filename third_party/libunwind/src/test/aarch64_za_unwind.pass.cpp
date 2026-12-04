@@ -13,9 +13,7 @@
 // to disable ZA before resuming from unwinding.
 // UNSUPPORTED: stdlib=system && target={{.+}}-apple-{{.*}}{{(11|12|13|14|15|26)(\.\d+)*}}
 
-#if !defined(__FreeBSD__)
 #include <alloca.h>
-#endif
 #include <libunwind.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -49,9 +47,8 @@ static bool checkHasSME() {
 #elif defined(_LIBUNWIND_HAVE_ELF_AUX_INFO)
 static bool checkHasSME() {
   constexpr int hwcap2_sme = (1 << 23);
-  unsigned long hwcap2;
-  if (elf_aux_info(AT_HWCAP2, &hwcap2, sizeof(hwcap2)) != 0)
-    return false;
+  unsigned long hwcap2 = 0;
+  elf_aux_info(AT_HWCAP2, &hwcap2, sizeof(hwcap2));
   return (hwcap2 & hwcap2_sme) != 0;
 }
 #else

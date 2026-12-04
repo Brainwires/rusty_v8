@@ -14,5 +14,4 @@ functions:
       - gnu
   - name: ptrfunc
     return_type: int *
-    arguments:
-      - type: int (*)(struct type_b **, struct type_c **)
+    arguments: []

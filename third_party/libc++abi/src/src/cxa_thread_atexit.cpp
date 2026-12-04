@@ -6,18 +6,16 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "cxxabi.h"
-
-#if !defined(_LIBCXXABI_HAS_NO_THREADS) && _LIBCXXABI_DEFINE_THREAD_ATEXIT
-
-#include <__thread/support.h>
-#include <stdlib.h>
-
 #include "abort_message.h"
-
+#include "cxxabi.h"
+#include <__thread/support.h>
+#ifndef _LIBCXXABI_HAS_NO_THREADS
 #if defined(__ELF__) && defined(_LIBCXXABI_LINK_PTHREAD_LIB)
 #pragma comment(lib, "pthread")
 #endif
+#endif
+
+#include <stdlib.h>
 
 namespace __cxxabiv1 {
 
@@ -75,9 +73,7 @@ namespace {
   // Used to trigger destructors on thread exit; value is ignored
   std::__libcpp_tls_key dtors_key;
 
-  // The calling convention of TLS destructors is dictated by the underlying
-  // threading API.
-  void _LIBCPP_TLS_DESTRUCTOR_CC run_dtors(void*) {
+  void run_dtors(void*) {
     while (auto head = dtors) {
       dtors = head->next;
       head->dtor(head->obj);
@@ -110,6 +106,7 @@ namespace {
 
 #endif // HAVE___CXA_THREAD_ATEXIT_IMPL
 
+#if defined(__linux__) || defined(__Fuchsia__)
 extern "C" {
 
   _LIBCXXABI_FUNC_VIS int __cxa_thread_atexit(Dtor dtor, void* obj, void* dso_symbol) throw() {
@@ -144,9 +141,6 @@ extern "C" {
     }
 #endif // HAVE___CXA_THREAD_ATEXIT_IMPL
   }
-
 } // extern "C"
-
+#endif // defined(__linux__) || defined(__Fuchsia__)
 } // namespace __cxxabiv1
-
-#endif // !defined(_LIBCXXABI_HAS_NO_THREADS) && _LIBCXXABI_DEFINE_THREAD_ATEXIT

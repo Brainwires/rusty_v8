@@ -18,7 +18,7 @@ namespace v8 {
 namespace internal {
 
 void TrustedPointerTableEntry::MakeTrustedPointerEntry(Address pointer,
-                                                       TrustedPointerTag tag,
+                                                       IndirectPointerTag tag,
                                                        bool mark_as_alive) {
   auto payload = Payload(pointer, tag);
   if (mark_as_alive) payload.SetMarkBit();
@@ -26,23 +26,23 @@ void TrustedPointerTableEntry::MakeTrustedPointerEntry(Address pointer,
 }
 
 void TrustedPointerTableEntry::MakeFreelistEntry(uint32_t next_entry_index) {
-  auto payload = Payload(next_entry_index, kTrustedPointerFreeEntryTag);
+  auto payload = Payload(next_entry_index, kIndirectPointerFreeEntryTag);
   payload_.store(payload, std::memory_order_relaxed);
 }
 
 void TrustedPointerTableEntry::MakeZappedEntry() {
-  auto payload = Payload(kNullAddress, kTrustedPointerZappedEntryTag);
+  auto payload = Payload(kNullAddress, kIndirectPointerZappedEntryTag);
   payload_.store(payload, std::memory_order_relaxed);
 }
 
 Address TrustedPointerTableEntry::GetPointer(
-    TrustedPointerTagRange tag_range) const {
+    IndirectPointerTagRange tag_range) const {
   DCHECK(!IsFreelistEntry());
   return payload_.load(std::memory_order_acquire).Untag(tag_range);
 }
 
 void TrustedPointerTableEntry::SetPointer(Address pointer,
-                                          TrustedPointerTag tag) {
+                                          IndirectPointerTag tag) {
   DCHECK(!IsFreelistEntry());
   // Currently, this method is only used when the mark bit is unset. If this
   // ever changes, we'd need to check the marking state of the old entry and
@@ -54,31 +54,22 @@ void TrustedPointerTableEntry::SetPointer(Address pointer,
 }
 
 bool TrustedPointerTableEntry::HasPointer(
-    TrustedPointerTagRange tag_range) const {
+    IndirectPointerTagRange tag_range) const {
   auto payload = payload_.load(std::memory_order_acquire);
   if (!payload.ContainsPointer()) return false;
   return payload.IsTaggedWithTagIn(tag_range);
 }
 
 Address TrustedPointerTableEntry::GetMaybeUnpublished(
-    TrustedPointerTagRange tag_range) const {
+    IndirectPointerTagRange tag_range) const {
   auto payload = payload_.load(std::memory_order_acquire);
-  if (payload.IsTaggedWithTagIn(kUnpublishedTrustedPointerTag)) {
-    return payload.Untag(kUnpublishedTrustedPointerTag);
+  if (payload.IsTaggedWithTagIn(kUnpublishedIndirectPointerTag)) {
+    return payload.Untag(kUnpublishedIndirectPointerTag);
   }
   return payload.Untag(tag_range);
 }
 
-Address TrustedPointerTableEntry::GetIfPublished(
-    TrustedPointerTagRange tag_range) const {
-  auto payload = payload_.load(std::memory_order_acquire);
-  if (payload.IsTaggedWithTagIn(kUnpublishedTrustedPointerTag)) {
-    return kNullAddress;
-  }
-  return payload.Untag(tag_range);
-}
-
-TrustedPointerTag TrustedPointerTableEntry::GetTag() const {
+IndirectPointerTag TrustedPointerTableEntry::GetTag() const {
   return payload_.load(std::memory_order_relaxed).ExtractTag();
 }
 
@@ -87,17 +78,17 @@ void TrustedPointerTableEntry::Unpublish() {
   auto new_payload = old_payload;
   do {
     new_payload = old_payload;
-    new_payload.SetTag(kUnpublishedTrustedPointerTag);
+    new_payload.SetTag(kUnpublishedIndirectPointerTag);
   } while (!payload_.compare_exchange_weak(old_payload, new_payload,
                                            std::memory_order_release,
                                            std::memory_order_relaxed));
 }
 
-void TrustedPointerTableEntry::Publish(TrustedPointerTag tag) {
+void TrustedPointerTableEntry::Publish(IndirectPointerTag tag) {
   auto old_payload = payload_.load(std::memory_order_relaxed);
   auto new_payload = old_payload;
   do {
-    CHECK(old_payload.IsTaggedWith(kUnpublishedTrustedPointerTag));
+    CHECK(old_payload.IsTaggedWith(kUnpublishedIndirectPointerTag));
     new_payload = old_payload;
     new_payload.SetTag(tag);
   } while (!payload_.compare_exchange_weak(old_payload, new_payload,
@@ -139,26 +130,21 @@ bool TrustedPointerTableEntry::IsMarked() const {
 }
 
 Address TrustedPointerTable::Get(TrustedPointerHandle handle,
-                                 TrustedPointerTagRange tag_range) const {
+                                 IndirectPointerTagRange tag_range) const {
   uint32_t index = HandleToIndex(handle);
   DCHECK(index == 0 || at(index).HasPointer(tag_range));
   return at(index).GetPointer(tag_range);
 }
 
 Address TrustedPointerTable::GetMaybeUnpublished(
-    TrustedPointerHandle handle, TrustedPointerTagRange tag_range) const {
+    TrustedPointerHandle handle, IndirectPointerTagRange tag_range) const {
   uint32_t index = HandleToIndex(handle);
   const TrustedPointerTableEntry& entry = at(index);
   return entry.GetMaybeUnpublished(tag_range);
 }
 
-Address TrustedPointerTable::GetIfPublished(
-    TrustedPointerHandle handle, TrustedPointerTagRange tag_range) const {
-  return at(HandleToIndex(handle)).GetIfPublished(tag_range);
-}
-
 void TrustedPointerTable::Set(TrustedPointerHandle handle, Address pointer,
-                              TrustedPointerTag tag) {
+                              IndirectPointerTag tag) {
   DCHECK_NE(kNullTrustedPointerHandle, handle);
   Validate(pointer, tag);
   uint32_t index = HandleToIndex(handle);
@@ -174,7 +160,7 @@ void TrustedPointerTable::Update(TrustedPointerHandle handle, Address pointer) {
 }
 
 TrustedPointerHandle TrustedPointerTable::AllocateAndInitializeEntry(
-    Space* space, Address pointer, TrustedPointerTag tag,
+    Space* space, Address pointer, IndirectPointerTag tag,
     TrustedPointerPublishingScope* scope) {
   DCHECK(space->BelongsTo(this));
   Validate(pointer, tag);
@@ -201,7 +187,7 @@ void TrustedPointerTable::Zap(TrustedPointerHandle handle) {
 }
 
 void TrustedPointerTable::Publish(TrustedPointerHandle handle,
-                                  TrustedPointerTag tag) {
+                                  IndirectPointerTag tag) {
   uint32_t index = HandleToIndex(handle);
   at(index).Publish(tag);
 }
@@ -213,7 +199,7 @@ void TrustedPointerTable::Unpublish(TrustedPointerHandle handle) {
 
 bool TrustedPointerTable::IsUnpublished(TrustedPointerHandle handle) const {
   uint32_t index = HandleToIndex(handle);
-  return at(index).HasPointer(kUnpublishedTrustedPointerTag);
+  return at(index).HasPointer(kUnpublishedIndirectPointerTag);
 }
 
 template <typename Callback>
@@ -223,7 +209,7 @@ void TrustedPointerTable::IterateActiveEntriesIn(Space* space,
     if (!at(index).IsFreelistEntry()) {
       // We might see unpublished entries here and also need to handle them.
       Address pointer =
-          at(index).GetPointer(kAllTrustedPointerTagsIncludingUnpublished);
+          at(index).GetPointer(kAllIndirectPointerTagsIncludingUnpublished);
       callback(IndexToHandle(index), pointer);
     }
   });
@@ -241,7 +227,7 @@ TrustedPointerHandle TrustedPointerTable::IndexToHandle(uint32_t index) const {
   return handle;
 }
 
-void TrustedPointerTable::Validate(Address pointer, TrustedPointerTag tag) {
+void TrustedPointerTable::Validate(Address pointer, IndirectPointerTag tag) {
   if (IsTrustedSpaceMigrationInProgressForObjectsWithTag(tag)) {
     // This CHECK is mostly just here to force tags to be taken out of the
     // IsTrustedSpaceMigrationInProgressForObjectsWithTag function once the
@@ -252,8 +238,8 @@ void TrustedPointerTable::Validate(Address pointer, TrustedPointerTag tag) {
   if (ReadOnlyHeap::Contains(pointer)) {
     // Only Code and UncompiledData are allowed to reside in the Read-Only Heap
     // and have entries in the Trusted Pointer Table.
-    CHECK(tag == kCodeTrustedPointerTag ||
-          tag == kUncompiledDataTrustedPointerTag);
+    CHECK(tag == kCodeIndirectPointerTag ||
+          tag == kUncompiledDataIndirectPointerTag);
     return;
   }
 

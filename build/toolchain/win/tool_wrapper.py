@@ -139,7 +139,7 @@ class WinTool(object):
         for arg in args:
             m = _LINK_EXE_OUT_ARG.match(arg)
             if m:
-                pe_name = m.group('out')  # noqa: F841
+                pe_name = m.group('out')
         link = subprocess.Popen(
             args,
             shell=sys.platform == 'win32',

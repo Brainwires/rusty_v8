@@ -59,7 +59,8 @@ def add_depot_tools_to_path():
 
 DEPOT_TOOLS_PATH = add_depot_tools_to_path()
 
-import breakpad  # noqa: E402, F401
+# pylint: disable=W0611
+import breakpad
 
 
 def main():

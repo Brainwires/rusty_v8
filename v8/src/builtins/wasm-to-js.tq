@@ -178,7 +178,8 @@ transitioning macro WasmToJSWrapper(data: WasmImportData): WasmToJSResult {
       const paramType = paramIt.NextNotEmpty();
       if ((paramType & kValueTypeIsRefBit) != 0) {
         const slot = locationAllocator.GetGPSlot();
-        const value = LoadWasmRef(slot);
+        const rawRef = *slot;
+        const value = BitcastWordToTagged(rawRef);
         outParams.objects[nextIndex] =
             WasmToJSObject(data.native_context, value);
       }

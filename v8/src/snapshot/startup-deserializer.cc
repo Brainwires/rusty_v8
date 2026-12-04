@@ -34,18 +34,17 @@ void StartupDeserializer::DeserializeIntoIsolate() {
   DCHECK(isolate()->handle_scope_implementer()->blocks()->empty());
   // Startup object cache is not yet populated.
   DCHECK(isolate()->startup_object_cache()->empty());
-  // Builtins are already initialized if Code objects are in RO space.
-  DCHECK_EQ(isolate()->builtins()->is_initialized(),
-            Builtins::kCodeObjectsAreInROSpace);
+  // Builtins are not yet created.
+  DCHECK(!isolate()->builtins()->is_initialized());
 
   {
     DeserializeAndCheckExternalReferenceTable();
 
     isolate()->heap()->IterateSmiRoots(this);
     isolate()->heap()->IterateRoots(
-        this, base::EnumSet<SkipRoot>{SkipRoot::kUnserializable,
-                                      SkipRoot::kWeak, SkipRoot::kTracedHandles,
-                                      SkipRoot::kReadOnlyBuiltins});
+        this,
+        base::EnumSet<SkipRoot>{SkipRoot::kUnserializable, SkipRoot::kWeak,
+                                SkipRoot::kTracedHandles});
     IterateStartupObjectCache(isolate(), this);
 
     isolate()->heap()->IterateWeakRoots(
@@ -82,9 +81,7 @@ void StartupDeserializer::DeserializeIntoIsolate() {
   isolate()->heap()->set_dirty_js_finalization_registries_list_tail(
       ReadOnlyRoots(isolate()).undefined_value());
 
-  if (!Builtins::kCodeObjectsAreInROSpace) {
-    isolate()->builtins()->MarkInitialized();
-  }
+  isolate()->builtins()->MarkInitialized();
 
   LogNewMapEvents();
 

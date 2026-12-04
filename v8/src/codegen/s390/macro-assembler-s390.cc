@@ -4564,12 +4564,16 @@ void MacroAssembler::SwapFloat32(DoubleRegister src, MemOperand dst,
 
 void MacroAssembler::SwapFloat32(MemOperand src, MemOperand dst,
                                  DoubleRegister scratch) {
-  DCHECK(!AreAliased(scratch, kDoubleRegZero));
+  // push d0, to be used as scratch
+  lay(sp, MemOperand(sp, -kDoubleSize));
+  StoreF64(d0, MemOperand(sp));
   LoadF32(scratch, src);
-  LoadF32(kDoubleRegZero, dst);
+  LoadF32(d0, dst);
   StoreF32(scratch, dst);
-  StoreF32(kDoubleRegZero, src);
-  lzdr(kDoubleRegZero);
+  StoreF32(d0, src);
+  // restore d0
+  LoadF64(d0, MemOperand(sp));
+  lay(sp, MemOperand(sp, kDoubleSize));
 }
 
 void MacroAssembler::SwapDouble(DoubleRegister src, DoubleRegister dst,
@@ -4591,12 +4595,16 @@ void MacroAssembler::SwapDouble(DoubleRegister src, MemOperand dst,
 
 void MacroAssembler::SwapDouble(MemOperand src, MemOperand dst,
                                 DoubleRegister scratch) {
-  DCHECK(!AreAliased(scratch, kDoubleRegZero));
+  // push d0, to be used as scratch
+  lay(sp, MemOperand(sp, -kDoubleSize));
+  StoreF64(d0, MemOperand(sp));
   LoadF64(scratch, src);
-  LoadF64(kDoubleRegZero, dst);
+  LoadF64(d0, dst);
   StoreF64(scratch, dst);
-  StoreF64(kDoubleRegZero, src);
-  lzdr(kDoubleRegZero);
+  StoreF64(d0, src);
+  // restore d0
+  LoadF64(d0, MemOperand(sp));
+  lay(sp, MemOperand(sp, kDoubleSize));
 }
 
 void MacroAssembler::SwapSimd128(Simd128Register src, Simd128Register dst,
@@ -4617,13 +4625,16 @@ void MacroAssembler::SwapSimd128(Simd128Register src, MemOperand dst,
 
 void MacroAssembler::SwapSimd128(MemOperand src, MemOperand dst,
                                  Simd128Register scratch) {
-  DCHECK(!AreAliased(scratch, kDoubleRegZero));
+  // push d0, to be used as scratch
+  lay(sp, MemOperand(sp, -kSimd128Size));
+  StoreV128(d0, MemOperand(sp), ip);
   LoadV128(scratch, src, ip);
-  LoadV128(kDoubleRegZero, dst, ip);
+  LoadV128(d0, dst, ip);
   StoreV128(scratch, dst, ip);
-  StoreV128(kDoubleRegZero, src, ip);
-  vx(kDoubleRegZero, kDoubleRegZero, kDoubleRegZero, Condition(0), Condition(0),
-     Condition(0));
+  StoreV128(d0, src, ip);
+  // restore d0
+  LoadV128(d0, MemOperand(sp), ip);
+  lay(sp, MemOperand(sp, kSimd128Size));
 }
 
 void MacroAssembler::ComputeCodeStartAddress(Register dst) {
@@ -4729,8 +4740,7 @@ void MacroAssembler::JumpCodeObject(Register code_object, JumpMode jump_mode) {
 }
 
 void MacroAssembler::CallJSFunction(Register function_object,
-                                    uint16_t expected_parameter_count,
-                                    Register scratch) {
+                                    uint16_t argument_count, Register scratch) {
   Register code = kJavaScriptCallCodeStartRegister;
   Register dispatch_handle = r0;
   scratch = ip;

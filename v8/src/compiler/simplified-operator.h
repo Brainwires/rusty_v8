@@ -119,9 +119,9 @@ struct FieldAccess {
   ExternalPointerTag external_pointer_tag =
       kExternalPointerNullTag;  // the external pointer tag if this is an
                                 // external pointer field
-  TrustedPointerTag trusted_pointer_tag =
-      kTrustedPointerNullTag;  // the trusted pointer tag if this is an
-                               // indirect pointer field
+  IndirectPointerTag indirect_pointer_tag =
+      kIndirectPointerNullTag;  // the indirect pointer tag if this is an
+                                // indirect pointer field
   bool maybe_initializing_or_transitioning_store;  // store is potentially
                                                    // initializing a newly
                                                    // allocated object or part
@@ -134,8 +134,6 @@ struct FieldAccess {
                                         // decoding.
   bool is_immutable = false;  // Whether this field is known to be immutable for
                               // the purpose of loads.
-  SharedFlag shared_base = SharedFlag{false};  // Whether the base is a shared
-                                               // tagged object.
 
   FieldAccess()
       : base_is_tagged(kTaggedBase),
@@ -155,10 +153,9 @@ struct FieldAccess {
               ConstFieldInfo const_field_info = ConstFieldInfo::None(),
               bool is_store_in_literal = false,
               ExternalPointerTag external_pointer_tag = kExternalPointerNullTag,
-              TrustedPointerTag trusted_pointer_tag = kTrustedPointerNullTag,
+              IndirectPointerTag indirect_pointer_tag = kIndirectPointerNullTag,
               bool maybe_initializing_or_transitioning_store = false,
-              bool is_immutable = false,
-              SharedFlag shared_base = SharedFlag{false})
+              bool is_immutable = false)
       : base_is_tagged(base_is_tagged),
         offset(offset),
         name(name),
@@ -169,11 +166,10 @@ struct FieldAccess {
         const_field_info(const_field_info),
         is_store_in_literal(is_store_in_literal),
         external_pointer_tag(external_pointer_tag),
-        trusted_pointer_tag(trusted_pointer_tag),
+        indirect_pointer_tag(indirect_pointer_tag),
         maybe_initializing_or_transitioning_store(
             maybe_initializing_or_transitioning_store),
-        is_immutable(is_immutable),
-        shared_base(shared_base) {
+        is_immutable(is_immutable) {
     DCHECK_GE(offset, 0);
     DCHECK_IMPLIES(machine_type.IsMapWord(),
                    offset == offsetof(HeapObject, map_) &&
@@ -636,13 +632,12 @@ class ElementsTransitionWithMultipleSources final {
   FeedbackSource feedback_;
 };
 
-V8_EXPORT_PRIVATE bool operator==(ElementsTransition const&,
-                                  ElementsTransition const&);
-V8_EXPORT_PRIVATE bool operator==(ElementsTransitionWithMultipleSources const&,
-                                  ElementsTransitionWithMultipleSources const&);
+bool operator==(ElementsTransition const&, ElementsTransition const&);
+bool operator==(ElementsTransitionWithMultipleSources const&,
+                ElementsTransitionWithMultipleSources const&);
 
-V8_EXPORT_PRIVATE size_t hash_value(ElementsTransition);
-V8_EXPORT_PRIVATE size_t hash_value(ElementsTransitionWithMultipleSources);
+size_t hash_value(ElementsTransition);
+size_t hash_value(ElementsTransitionWithMultipleSources);
 
 std::ostream& operator<<(std::ostream&, ElementsTransition);
 std::ostream& operator<<(std::ostream&, ElementsTransitionWithMultipleSources);

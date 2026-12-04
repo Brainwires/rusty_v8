@@ -5,7 +5,6 @@
 #ifndef V8_HEAP_CPPGC_INTERNAL_OBJECT_ALLOCATOR_H_
 #define V8_HEAP_CPPGC_INTERNAL_OBJECT_ALLOCATOR_H_
 
-#include <atomic>
 #include <optional>
 
 #include "include/cppgc/internal/gc-info.h"
@@ -20,8 +19,6 @@
 #include "src/heap/cppgc-internal/raw-heap.h"
 
 namespace cppgc {
-
-class AllocationSampler;
 
 namespace internal {
 class ObjectAllocator;
@@ -50,20 +47,17 @@ class V8_EXPORT_PRIVATE ObjectAllocator final : public cppgc::AllocationHandle {
   static constexpr size_t kSmallestSpaceSize = 32;
 
   ObjectAllocator(RawHeap&, PageBackend&, StatsCollector&, PreFinalizerHandler&,
-                  FatalOutOfMemoryHandler&, GarbageCollector&,
-                  cppgc::AllocationSampler* = nullptr);
+                  FatalOutOfMemoryHandler&, GarbageCollector&);
 
-  template <MayContainMixins>
-  inline void* AllocateObject(size_t size, GCInfoIndex gcinfo);
-  template <MayContainMixins>
-  inline void* AllocateObject(size_t size, AlignVal alignment,
-                              GCInfoIndex gcinfo);
-  template <MayContainMixins>
   inline void* AllocateObject(size_t size, GCInfoIndex gcinfo,
-                              CustomSpaceIndex space_index);
-  template <MayContainMixins>
+                              MayContainMixins);
   inline void* AllocateObject(size_t size, AlignVal alignment,
-                              GCInfoIndex gcinfo, CustomSpaceIndex space_index);
+                              GCInfoIndex gcinfo, MayContainMixins);
+  inline void* AllocateObject(size_t size, GCInfoIndex gcinfo,
+                              CustomSpaceIndex space_index, MayContainMixins);
+  inline void* AllocateObject(size_t size, AlignVal alignment,
+                              GCInfoIndex gcinfo, CustomSpaceIndex space_index,
+                              MayContainMixins);
 
   void ResetLinearAllocationBuffers();
   void MarkAllPagesAsYoung();
@@ -83,11 +77,10 @@ class V8_EXPORT_PRIVATE ObjectAllocator final : public cppgc::AllocationHandle {
   inline static RawHeap::RegularSpaceType GetInitialSpaceIndexForSize(
       size_t size);
 
-  template <MayContainMixins>
-  inline void* AllocateObjectOnSpace(NormalPageSpace&, size_t, GCInfoIndex);
-  template <MayContainMixins>
+  inline void* AllocateObjectOnSpace(NormalPageSpace&, size_t, GCInfoIndex,
+                                     MayContainMixins);
   inline void* AllocateObjectOnSpace(NormalPageSpace&, size_t, AlignVal,
-                                     GCInfoIndex);
+                                     GCInfoIndex, MayContainMixins);
   inline void* OutOfLineAllocate(NormalPageSpace&, size_t, AlignVal,
                                  GCInfoIndex, MayContainMixins);
 
@@ -105,9 +98,7 @@ class V8_EXPORT_PRIVATE ObjectAllocator final : public cppgc::AllocationHandle {
 
   bool TryRefillLinearAllocationBuffer(NormalPageSpace&, size_t);
   bool TryRefillLinearAllocationBufferFromFreeList(NormalPageSpace&, size_t);
-  bool TryExpandAndRefillLinearAllocationBuffer(NormalPageSpace&, size_t);
-  void ClampAndReplaceLinearAllocationBuffer(NormalPageSpace&, Address, size_t,
-                                             size_t);
+  bool TryExpandAndRefillLinearAllocationBuffer(NormalPageSpace&);
 
 #ifdef V8_ENABLE_ALLOCATION_TIMEOUT
   void TriggerGCOnAllocationTimeoutIfNeeded();
@@ -119,7 +110,6 @@ class V8_EXPORT_PRIVATE ObjectAllocator final : public cppgc::AllocationHandle {
   PreFinalizerHandler& prefinalizer_handler_;
   FatalOutOfMemoryHandler& oom_handler_;
   GarbageCollector& garbage_collector_;
-  cppgc::AllocationSampler* allocation_sampler_ = nullptr;
 #ifdef V8_ENABLE_ALLOCATION_TIMEOUT
   // Specifies how many allocations should be performed until triggering a
   // garbage collection.
@@ -127,87 +117,63 @@ class V8_EXPORT_PRIVATE ObjectAllocator final : public cppgc::AllocationHandle {
 #endif  // V8_ENABLE_ALLOCATION_TIMEOUT
 };
 
-template <ObjectAllocator::MayContainMixins may_contain_mixins>
-void* ObjectAllocator::AllocateObject(size_t size, GCInfoIndex gcinfo) {
-  DCHECK(!in_disallow_gc_scope());
-#ifdef V8_ENABLE_ALLOCATION_TIMEOUT
-  TriggerGCOnAllocationTimeoutIfNeeded();
-#endif  // V8_ENABLE_ALLOCATION_TIMEOUT
-  const size_t allocation_size =
-      RoundUp<kAllocationGranularity>(size + sizeof(HeapObjectHeader));
-  // On 64-bit systems, size can be at most 33 bits, so we know that adding
-  // sizeof(HeapObjectHeader) to it can't overflow. On 32-bit systems, we need
-  // to check it.
-#if !defined(V8_HOST_ARCH_64_BIT)
-  CHECK_GT(allocation_size, size);
-#endif
-  const RawHeap::RegularSpaceType type =
-      GetInitialSpaceIndexForSize(allocation_size);
-  return AllocateObjectOnSpace<may_contain_mixins>(
-      NormalPageSpace::From(*raw_heap_.Space(type)), allocation_size, gcinfo);
-}
-
-template <ObjectAllocator::MayContainMixins may_contain_mixins>
-void* ObjectAllocator::AllocateObject(size_t size, AlignVal alignment,
-                                      GCInfoIndex gcinfo) {
-  DCHECK(!in_disallow_gc_scope());
-#ifdef V8_ENABLE_ALLOCATION_TIMEOUT
-  TriggerGCOnAllocationTimeoutIfNeeded();
-#endif  // V8_ENABLE_ALLOCATION_TIMEOUT
-  const size_t allocation_size =
-      RoundUp<kAllocationGranularity>(size + sizeof(HeapObjectHeader));
-  // On 64-bit systems, size can be at most 33 bits, so we know that adding
-  // sizeof(HeapObjectHeader) to it can't overflow. On 32-bit systems, we need
-  // to check it.
-#if !defined(V8_HOST_ARCH_64_BIT)
-  CHECK_GT(allocation_size, size);
-#endif
-  const RawHeap::RegularSpaceType type =
-      GetInitialSpaceIndexForSize(allocation_size);
-  return AllocateObjectOnSpace<may_contain_mixins>(
-      NormalPageSpace::From(*raw_heap_.Space(type)), allocation_size, alignment,
-      gcinfo);
-}
-
-template <ObjectAllocator::MayContainMixins may_contain_mixins>
 void* ObjectAllocator::AllocateObject(size_t size, GCInfoIndex gcinfo,
-                                      CustomSpaceIndex space_index) {
+                                      MayContainMixins may_contain_mixins) {
   DCHECK(!in_disallow_gc_scope());
 #ifdef V8_ENABLE_ALLOCATION_TIMEOUT
   TriggerGCOnAllocationTimeoutIfNeeded();
 #endif  // V8_ENABLE_ALLOCATION_TIMEOUT
   const size_t allocation_size =
       RoundUp<kAllocationGranularity>(size + sizeof(HeapObjectHeader));
-  // On 64-bit systems, size can be at most 33 bits, so we know that adding
-  // sizeof(HeapObjectHeader) to it can't overflow. On 32-bit systems, we need
-  // to check it.
-#if !defined(V8_HOST_ARCH_64_BIT)
-  CHECK_GT(allocation_size, size);
-#endif
-  return AllocateObjectOnSpace<may_contain_mixins>(
-      NormalPageSpace::From(*raw_heap_.CustomSpace(space_index)),
-      allocation_size, gcinfo);
+  const RawHeap::RegularSpaceType type =
+      GetInitialSpaceIndexForSize(allocation_size);
+  return AllocateObjectOnSpace(NormalPageSpace::From(*raw_heap_.Space(type)),
+                               allocation_size, gcinfo, may_contain_mixins);
 }
 
-template <ObjectAllocator::MayContainMixins may_contain_mixins>
 void* ObjectAllocator::AllocateObject(size_t size, AlignVal alignment,
                                       GCInfoIndex gcinfo,
-                                      CustomSpaceIndex space_index) {
+                                      MayContainMixins may_contain_mixins) {
   DCHECK(!in_disallow_gc_scope());
 #ifdef V8_ENABLE_ALLOCATION_TIMEOUT
   TriggerGCOnAllocationTimeoutIfNeeded();
 #endif  // V8_ENABLE_ALLOCATION_TIMEOUT
   const size_t allocation_size =
       RoundUp<kAllocationGranularity>(size + sizeof(HeapObjectHeader));
-  // On 64-bit systems, size can be at most 33 bits, so we know that adding
-  // sizeof(HeapObjectHeader) to it can't overflow. On 32-bit systems, we need
-  // to check it.
-#if !defined(V8_HOST_ARCH_64_BIT)
-  CHECK_GT(allocation_size, size);
-#endif
-  return AllocateObjectOnSpace<may_contain_mixins>(
+  const RawHeap::RegularSpaceType type =
+      GetInitialSpaceIndexForSize(allocation_size);
+  return AllocateObjectOnSpace(NormalPageSpace::From(*raw_heap_.Space(type)),
+                               allocation_size, alignment, gcinfo,
+                               may_contain_mixins);
+}
+
+void* ObjectAllocator::AllocateObject(size_t size, GCInfoIndex gcinfo,
+                                      CustomSpaceIndex space_index,
+                                      MayContainMixins may_contain_mixins) {
+  DCHECK(!in_disallow_gc_scope());
+#ifdef V8_ENABLE_ALLOCATION_TIMEOUT
+  TriggerGCOnAllocationTimeoutIfNeeded();
+#endif  // V8_ENABLE_ALLOCATION_TIMEOUT
+  const size_t allocation_size =
+      RoundUp<kAllocationGranularity>(size + sizeof(HeapObjectHeader));
+  return AllocateObjectOnSpace(
       NormalPageSpace::From(*raw_heap_.CustomSpace(space_index)),
-      allocation_size, alignment, gcinfo);
+      allocation_size, gcinfo, may_contain_mixins);
+}
+
+void* ObjectAllocator::AllocateObject(size_t size, AlignVal alignment,
+                                      GCInfoIndex gcinfo,
+                                      CustomSpaceIndex space_index,
+                                      MayContainMixins may_contain_mixins) {
+  DCHECK(!in_disallow_gc_scope());
+#ifdef V8_ENABLE_ALLOCATION_TIMEOUT
+  TriggerGCOnAllocationTimeoutIfNeeded();
+#endif  // V8_ENABLE_ALLOCATION_TIMEOUT
+  const size_t allocation_size =
+      RoundUp<kAllocationGranularity>(size + sizeof(HeapObjectHeader));
+  return AllocateObjectOnSpace(
+      NormalPageSpace::From(*raw_heap_.CustomSpace(space_index)),
+      allocation_size, alignment, gcinfo, may_contain_mixins);
 }
 
 // static
@@ -232,10 +198,9 @@ void* ObjectAllocator::OutOfLineAllocate(NormalPageSpace& space, size_t size,
   return object;
 }
 
-template <ObjectAllocator::MayContainMixins may_contain_mixins>
-void* ObjectAllocator::AllocateObjectOnSpace(NormalPageSpace& space,
-                                             size_t size, AlignVal alignment,
-                                             GCInfoIndex gcinfo) {
+void* ObjectAllocator::AllocateObjectOnSpace(
+    NormalPageSpace& space, size_t size, AlignVal alignment, GCInfoIndex gcinfo,
+    MayContainMixins may_contain_mixins) {
   // The APIs are set up to support general alignment. Since we want to keep
   // track of the actual usage there the alignment support currently only covers
   // double-world alignment (8 bytes on 32bit and 16 bytes on 64bit
@@ -273,15 +238,15 @@ void* ObjectAllocator::AllocateObjectOnSpace(NormalPageSpace& space,
     return OutOfLineAllocate(space, size, alignment, gcinfo,
                              may_contain_mixins);
   }
-  void* object = AllocateObjectOnSpace<may_contain_mixins>(space, size, gcinfo);
+  void* object = AllocateObjectOnSpace(space, size, gcinfo, may_contain_mixins);
   DCHECK_NOT_NULL(object);
   DCHECK_EQ(0u, reinterpret_cast<uintptr_t>(object) & kAlignmentMask);
   return object;
 }
 
-template <ObjectAllocator::MayContainMixins may_contain_mixins>
-void* ObjectAllocator::AllocateObjectOnSpace(NormalPageSpace& space,
-                                             size_t size, GCInfoIndex gcinfo) {
+void* ObjectAllocator::AllocateObjectOnSpace(
+    NormalPageSpace& space, size_t size, GCInfoIndex gcinfo,
+    MayContainMixins may_contain_mixins) {
   DCHECK_LT(0u, gcinfo);
 
   NormalPageSpace::LinearAllocationBuffer& current_lab =
@@ -303,24 +268,12 @@ void* ObjectAllocator::AllocateObjectOnSpace(NormalPageSpace& space,
 #endif
   auto* header = new (raw) HeapObjectHeader(size, gcinfo);
 
-  if constexpr (may_contain_mixins == MayContainMixins::kYes) {
+  if (may_contain_mixins == MayContainMixins::kYes) {
     // Only set the bit for mixins to make sure the concurrent marker may find
     // them.
     NormalPage::From(BasePage::FromPayload(header))
         ->object_start_bitmap()
         .SetBit<AccessMode::kAtomic>(reinterpret_cast<ConstAddress>(header));
-    // Ensure that the header and object start bit writes are visible before the
-    // object is visible to other threads. "Publication" here may happen via
-    // relaxed stores (on e.g. `Member`) which otherwise can move around.
-#if (defined(V8_HOST_ARCH_ARM64) || defined(V8_HOST_ARCH_ARM)) && \
-    (defined(__clang__) || defined(V8_CC_GNU)) && !defined(THREAD_SANITIZER)
-    // On ARM/ARM64 we only need a Store-Store fence (`dmb ishst`) to order the
-    // header and bitmap stores before subsequent publishing stores, avoiding
-    // draining prior loads as a full `dmb ish` would.
-    __asm__ __volatile__("dmb ishst" ::: "memory");
-#else
-    std::atomic_thread_fence(std::memory_order_release);
-#endif
   }
 
   return header->ObjectStart();

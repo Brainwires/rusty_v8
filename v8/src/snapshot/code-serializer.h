@@ -12,8 +12,6 @@
 #include "src/codegen/script-details.h"
 #include "src/snapshot/serializer.h"
 #include "src/snapshot/snapshot-data.h"
-#include "src/snapshot/snapshot-source-sink.h"
-#include "src/snapshot/trusted-section-serializer.h"
 #include "src/utils/sha-256.h"
 
 namespace v8 {
@@ -120,10 +118,8 @@ class SerializedCodeData : public SerializedData {
       kFlagHashOffset + kUInt32Size;
   static constexpr uint32_t kPayloadLengthOffset =
       kReadOnlySnapshotChecksumOffset + kUInt32Size;
-  static constexpr uint32_t kTrustedPayloadLengthOffset =
-      kPayloadLengthOffset + kUInt32Size;
   static constexpr uint32_t kChecksumOffset =
-      kTrustedPayloadLengthOffset + kUInt32Size;
+      kPayloadLengthOffset + kUInt32Size;
   static constexpr uint32_t kUnalignedHeaderSize =
       kChecksumOffset + kUInt32Size;
   static constexpr uint32_t kHeaderSize =
@@ -148,18 +144,14 @@ class SerializedCodeData : public SerializedData {
       const ScriptDetails& script_details,
       SerializedCodeSanityCheckResult* rejection_result);
 
-  // Used when producing. The trusted section starts with the external
-  // references.
-  SerializedCodeData(const std::vector<uint8_t>* untrusted_payload,
-                     const std::vector<uint8_t>* external_references_payload,
-                     const std::vector<uint8_t>* trusted_payload,
+  // Used when producing.
+  SerializedCodeData(const std::vector<uint8_t>* payload,
                      const CodeSerializer* cs);
 
   // Return ScriptData object and relinquish ownership over it to the caller.
   AlignedCachedData* GetScriptData();
 
-  base::Vector<const uint8_t> UntrustedPayload() const;
-  base::Vector<const uint8_t> TrustedPayload() const;
+  base::Vector<const uint8_t> Payload() const;
 
  private:
   friend class CodeSerializer;
@@ -190,10 +182,6 @@ class SerializedCodeData : public SerializedData {
 class CodeSerializer : public Serializer {
  public:
   using SourceHash = SerializedCodeData::SourceHash;
-
-  // The external pointer tags that a code cache may contain.
-  static constexpr ExternalPointerTag kSerializableExternalPointerTags[] = {
-      kExternalStringResourceTag};
 
   CodeSerializer(const CodeSerializer&) = delete;
   CodeSerializer& operator=(const CodeSerializer&) = delete;
@@ -234,26 +222,9 @@ class CodeSerializer : public Serializer {
 
  private:
   void SerializeObjectImpl(Handle<HeapObject> o, SlotType slot_type) override;
-  void SerializeDeferredObject(Handle<HeapObject> obj) override;
-  bool SerializeTrustedExport(Tagged<HeapObject> obj);
-  bool SerializeTrustedExternalReference(
-      ExternalReferenceEncoder::Value reference,
-      ExternalPointerTag tag) override;
-  void FinishSection() {
-    sink_.Put(kSynchronize, "EndOfUntrustedSection");
-    OptimizeBackReferences();
-    Pad();
-  }
-  // Slices usually refer to the script source (e.g. debug magic comment
-  // values), which is an attached object: off-thread deserialization attaches
-  // a placeholder instead of the source.
-  bool SerializeSlicedStringsAsSequentialStrings() const override {
-    return true;
-  }
 
   DISALLOW_GARBAGE_COLLECTION(no_gc_)
   SourceHash source_hash_;
-  TrustedSectionSerializer trusted_serializer_;
 };
 
 }  // namespace internal

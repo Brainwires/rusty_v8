@@ -25,7 +25,7 @@ def CreateHardlinkHelper(target, output):
     elif os.path.isfile(target):
         try:
             os.link(target, output)
-        except:  # noqa: E722
+        except:
             shutil.copy(target, output)
     else:
         os.mkdir(output)

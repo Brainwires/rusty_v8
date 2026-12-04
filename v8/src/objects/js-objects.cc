@@ -42,6 +42,7 @@
 #include "src/objects/heap-object.h"
 #include "src/objects/js-array-buffer-inl.h"
 #include "src/objects/js-array-inl.h"
+#include "src/objects/js-atomics-synchronization.h"
 #include "src/objects/js-collection.h"
 #include "src/objects/js-disposable-stack.h"
 #include "src/objects/js-generator-inl.h"
@@ -83,7 +84,7 @@
 
 #if V8_ENABLE_WEBASSEMBLY
 #include "src/debug/debug-wasm-objects.h"
-#include "src/wasm/wasm-objects-inl.h"
+#include "src/wasm/wasm-objects.h"
 #endif  // V8_ENABLE_WEBASSEMBLY
 
 #ifdef V8_INTL_SUPPORT
@@ -197,7 +198,7 @@ Handle<Object> JSReceiver::GetDataProperty(LookupIterator* it,
         // Special handling for AccessorInfo, which behaves like a data
         // property.
         if (allow_allocation && IsAccessorInfo(*accessors)) {
-          auto info = Cast<AccessorInfo>(accessors);
+          auto info = Cast<AccessorInfo>(*accessors);
           if (info->getter_side_effect_type() ==
               SideEffectType::kHasNoSideEffect) {
             v8::TryCatch try_catch(
@@ -205,7 +206,7 @@ Handle<Object> JSReceiver::GetDataProperty(LookupIterator* it,
             try_catch.SetVerbose(false);
             try_catch.SetCaptureMessage(false);
             Handle<Object> result;
-            if (Object::GetPropertyWithAccessor(it, info).ToHandle(&result)) {
+            if (Object::GetPropertyWithAccessor(it).ToHandle(&result)) {
               return result;
             }
           }
@@ -256,19 +257,16 @@ MaybeHandle<Object> JSReceiver::TryGetDataProperty(LookupIterator* it) {
         // AccessorPairs are never called, not even API functions declared
         // side-effect free, as script can install them on arbitrary objects.
         DirectHandle<Object> accessors = it->GetAccessors();
-        if (!IsAccessorInfo(*accessors)) return {};
-        DirectHandle<AccessorInfo> info = Cast<AccessorInfo>(accessors);
-        if (info->getter_side_effect_type() !=
-            SideEffectType::kHasNoSideEffect) {
+        if (!IsAccessorInfo(*accessors) ||
+            Cast<AccessorInfo>(*accessors)->getter_side_effect_type() !=
+                SideEffectType::kHasNoSideEffect) {
           return {};
         }
         v8::TryCatch try_catch(reinterpret_cast<v8::Isolate*>(it->isolate()));
         try_catch.SetVerbose(false);
         try_catch.SetCaptureMessage(false);
         Handle<Object> result;
-        if (!Object::GetPropertyWithAccessor(it, info).ToHandle(&result)) {
-          return {};
-        }
+        if (!Object::GetPropertyWithAccessor(it).ToHandle(&result)) return {};
         return result;
       }
       case LookupIterator::DATA:
@@ -330,7 +328,7 @@ Maybe<bool> JSReceiver::CheckPrivateNameStore(LookupIterator* it,
                   : MessageTemplate::kInvalidPrivateFieldReinitialization;
           RETURN_FAILURE(isolate,
                          GetShouldThrow(isolate, Nothing<ShouldThrow>()),
-                         NewTypeError(message, name_string));
+                         NewTypeError(message, name_string, it->GetReceiver()));
         }
         return Just(true);
       case LookupIterator::WASM_OBJECT:
@@ -341,7 +339,7 @@ Maybe<bool> JSReceiver::CheckPrivateNameStore(LookupIterator* it,
           RETURN_FAILURE(
               isolate, GetShouldThrow(isolate, Nothing<ShouldThrow>()),
               NewTypeError(MessageTemplate::kInvalidPrivateMemberWrite,
-                           name_string));
+                           name_string, it->GetReceiver()));
 
         } else if (it->ExtendingNonExtensible(
                        it->GetStoreTarget<JSReceiver>())) {
@@ -645,6 +643,8 @@ Tagged<String> JSReceiver::class_name() {
   if (IsShared(this)) {
     if (Is<JSSharedStruct>(this)) return roots.SharedStruct_string();
     if (Is<JSSharedArray>(this)) return roots.SharedArray_string();
+    if (Is<JSAtomicsMutex>(this)) return roots.AtomicsMutex_string();
+    if (Is<JSAtomicsCondition>(this)) return roots.AtomicsCondition_string();
 #if V8_ENABLE_WEBASSEMBLY
     if (Is<WasmObject>(this)) return roots.Object_string();
 #endif
@@ -766,17 +766,6 @@ DirectHandle<String> JSReceiver::GetConstructorName(
 }
 
 // static
-Tagged<NativeContext> JSReceiver::GetCreationContext_Slow(Tagged<Map> map) {
-  // Currently only WasmCustomMaps use this slow path.
-#if V8_ENABLE_WEBASSEMBLY
-  DCHECK(IsWasmCustomMap(map));
-  return Cast<WasmCustomMap>(map)->native_context_for_wrapper();
-#else
-  UNREACHABLE();
-#endif  // V8_ENABLE_WEBASSEMBLY
-}
-
-// static
 MaybeDirectHandle<NativeContext> JSReceiver::GetFunctionRealm(
     DirectHandle<JSReceiver> receiver) {
   Isolate* isolate = Isolate::Current();
@@ -792,10 +781,7 @@ MaybeDirectHandle<NativeContext> JSReceiver::GetFunctionRealm(
       Tagged<JSProxy> proxy = Cast<JSProxy>(current);
       if (proxy->IsRevoked()) {
         AllowGarbageCollection allow_allocating_errors;
-        THROW_NEW_ERROR(
-            isolate, NewTypeError(MessageTemplate::kProxyRevoked,
-                                  isolate->factory()->NewStringFromAsciiChecked(
-                                      "GetFunctionRealm")));
+        THROW_NEW_ERROR(isolate, NewTypeError(MessageTemplate::kProxyRevoked));
       }
       current = Cast<JSReceiver>(proxy->target());
       continue;
@@ -2078,19 +2064,13 @@ Maybe<bool> JSReceiver::GetOwnPropertyDescriptor(LookupIterator* it,
   // 3. Let D be a newly created Property Descriptor with no fields.
   DCHECK(desc->is_empty());
   // 4. Let X be O's own property whose key is P.
-  DirectHandle<Object> accessors;
-  if (it->state() == LookupIterator::ACCESSOR) {
-    accessors = it->GetAccessors();
-  }
   // 5. If X is a data property, then
-  if (accessors.is_null() || !IsAccessorPair(*accessors)) {
+  bool is_accessor_pair = it->state() == LookupIterator::ACCESSOR &&
+                          IsAccessorPair(*it->GetAccessors());
+  if (!is_accessor_pair) {
     // 5a. Set D.[[Value]] to the value of X's [[Value]] attribute.
-    MaybeHandle<JSAny> maybe_value =
-        accessors.is_null() ? Cast<JSAny>(Object::GetProperty(it))
-                            : Object::GetPropertyWithAccessor(
-                                  it, Cast<AccessorInfo>(accessors));
     DirectHandle<JSAny> value;
-    if (!maybe_value.ToHandle(&value)) {
+    if (!Cast<JSAny>(Object::GetProperty(it)).ToHandle(&value)) {
       DCHECK(isolate->has_exception());
       return Nothing<bool>();
     }
@@ -2099,15 +2079,15 @@ Maybe<bool> JSReceiver::GetOwnPropertyDescriptor(LookupIterator* it,
     desc->set_writable((attrs & READ_ONLY) == 0);
   } else {
     // 6. Else X is an accessor property, so
-    auto accessor_pair = Cast<AccessorPair>(accessors);
+    auto accessors = Cast<AccessorPair>(it->GetAccessors());
     DirectHandle<NativeContext> holder_realm(
         it->GetHolder<JSReceiver>()->GetCreationContext().value(), isolate);
     // 6a. Set D.[[Get]] to the value of X's [[Get]] attribute.
-    desc->set_get(AccessorPair::GetComponent(isolate, holder_realm,
-                                             accessor_pair, ACCESSOR_GETTER));
+    desc->set_get(AccessorPair::GetComponent(isolate, holder_realm, accessors,
+                                             ACCESSOR_GETTER));
     // 6b. Set D.[[Set]] to the value of X's [[Set]] attribute.
-    desc->set_set(AccessorPair::GetComponent(isolate, holder_realm,
-                                             accessor_pair, ACCESSOR_SETTER));
+    desc->set_set(AccessorPair::GetComponent(isolate, holder_realm, accessors,
+                                             ACCESSOR_SETTER));
   }
 
   // 7. Set D.[[Enumerable]] to the value of X's [[Enumerable]] attribute.
@@ -2591,6 +2571,8 @@ MaybeDirectHandle<JSObject> JSObject::ObjectCreate(
     Isolate* isolate, DirectHandle<JSPrototype> prototype) {
   // Generate the map with the specified {prototype} based on the Object
   // function's initial map from the current native context.
+  // TODO(bmeurer): Use a dedicated cache for Object.create; think about
+  // slack tracking for Object.create.
   DirectHandle<Map> map = Map::GetObjectCreateMap(isolate, prototype);
 
   // Actually allocate the object.
@@ -2757,6 +2739,10 @@ int JSObject::GetHeaderSize(InstanceType type) {
       return JSSharedArray::kHeaderSize;
     case JS_SHARED_STRUCT_TYPE:
       return JSSharedStruct::kHeaderSize;
+    case JS_ATOMICS_MUTEX_TYPE:
+      return JSAtomicsMutex::kHeaderSize;
+    case JS_ATOMICS_CONDITION_TYPE:
+      return JSAtomicsCondition::kHeaderSize;
 #ifdef V8_TEMPORAL_SUPPORT
     case JS_TEMPORAL_DURATION_TYPE:
       return sizeof(JSTemporalDuration);
@@ -3099,6 +3085,12 @@ void JSObject::JSObjectShortPrint(StringStream* accumulator) {
     case JS_SHARED_STRUCT_TYPE:
       accumulator->Add("<JSSharedStruct>");
       break;
+    case JS_ATOMICS_MUTEX_TYPE:
+      accumulator->Add("<JSAtomicsMutex>");
+      break;
+    case JS_ATOMICS_CONDITION_TYPE:
+      accumulator->Add("<JSAtomicsCondition>");
+      break;
     case JS_MESSAGE_OBJECT_TYPE:
       accumulator->Add("<JSMessageObject>");
       break;
@@ -3320,7 +3312,7 @@ void MigrateFastToFast(Isolate* isolate, DirectHandle<JSObject> object,
             object->property_array()->length().value()) {
       // Allocate HeapNumbers for double fields.
       if (index.is_double()) {
-        auto value = isolate->factory()->NewUninitializedHeapNumber();
+        auto value = isolate->factory()->NewHeapNumberWithHoleNaN();
         object->FastPropertyAtPut(index, *value);
       }
       object->set_map(isolate, *new_map, kReleaseStore);
@@ -3339,7 +3331,7 @@ void MigrateFastToFast(Isolate* isolate, DirectHandle<JSObject> object,
     // Properly initialize newly added property.
     DirectHandle<Object> value;
     if (details.representation().IsDouble()) {
-      value = isolate->factory()->NewUninitializedHeapNumber();
+      value = isolate->factory()->NewHeapNumberWithHoleNaN();
     } else {
       value = isolate->factory()->uninitialized_value();
     }
@@ -3400,14 +3392,14 @@ void MigrateFastToFast(Isolate* isolate, DirectHandle<JSObject> object,
     PropertyDetails old_details = old_descriptors->GetDetails(i);
     Representation old_representation = old_details.representation();
     Representation representation = details.representation();
-    Handle<UnionOf<JSAny, Hole, UninitializedHeapNumber>> value;
+    Handle<UnionOf<JSAny, Hole>> value;
     if (old_details.location() == PropertyLocation::kDescriptor) {
       if (old_details.kind() == PropertyKind::kAccessor) {
         // In case of kAccessor -> kData property reconfiguration, the property
         // must already be prepared for data of certain type.
         DCHECK(!details.representation().IsNone());
         if (details.representation().IsDouble()) {
-          value = isolate->factory()->NewUninitializedHeapNumber();
+          value = isolate->factory()->NewHeapNumberWithHoleNaN();
         } else {
           value = isolate->factory()->uninitialized_value();
         }
@@ -3426,12 +3418,8 @@ void MigrateFastToFast(Isolate* isolate, DirectHandle<JSObject> object,
                        IsUninitializedHole(*value));
         value = Object::NewStorageFor(isolate, value, representation);
       } else if (old_representation.IsDouble() && !representation.IsDouble()) {
-        if (IsUninitializedHeapNumber(*value)) {
-          value = isolate->factory()->uninitialized_value();
-        } else {
-          value = Object::WrapForRead(isolate, Cast<JSAny>(value),
-                                      old_representation);
-        }
+        value = Object::WrapForRead(isolate, Cast<JSAny>(value),
+                                    old_representation);
       }
     }
     DCHECK(!(representation.IsDouble() && IsSmi(*value)));
@@ -3452,7 +3440,7 @@ void MigrateFastToFast(Isolate* isolate, DirectHandle<JSObject> object,
     DCHECK_EQ(PropertyKind::kData, details.kind());
     DirectHandle<Object> value;
     if (details.representation().IsDouble()) {
-      value = isolate->factory()->NewUninitializedHeapNumber();
+      value = isolate->factory()->NewHeapNumberWithHoleNaN();
     } else {
       value = isolate->factory()->uninitialized_value();
     }
@@ -3542,16 +3530,9 @@ void MigrateFastToSlow(Isolate* isolate, DirectHandle<JSObject> object,
       if (details.kind() == PropertyKind::kData) {
         value = direct_handle(object->RawFastPropertyAt(index), isolate);
         if (details.representation().IsDouble()) {
-          if (IsUninitializedHeapNumber(*value)) {
-            // This might happen when we are migrating a half-initialized
-            // object literal in order to replace this property with an
-            // accessor pair.
-            value = isolate->factory()->uninitialized_value();
-          } else {
-            DCHECK(IsHeapNumber(*value));
-            double old_value = Cast<HeapNumber>(value)->value();
-            value = isolate->factory()->NewHeapNumber(old_value);
-          }
+          DCHECK(IsHeapNumber(*value));
+          double old_value = Cast<HeapNumber>(value)->value();
+          value = isolate->factory()->NewHeapNumber(old_value);
         }
       } else {
         DCHECK_EQ(PropertyKind::kAccessor, details.kind());
@@ -3763,8 +3744,7 @@ void JSObject::AllocateStorageForMap(Isolate* isolate,
     Representation representation = details.representation();
     if (!representation.IsDouble()) continue;
     FieldIndex index = FieldIndex::ForDetails(*map, details);
-    auto box = isolate->factory()->NewUninitializedHeapNumber();
-
+    auto box = isolate->factory()->NewHeapNumberWithHoleNaN();
     if (index.is_inobject()) {
       storage->set(index.property_index(), *box);
     } else {
@@ -3845,6 +3825,12 @@ bool TryFastAddDataProperty(Isolate* isolate, DirectHandle<JSObject> object,
   // loaded in PrepareForDataProperty.
   PropertyDetails details =
       new_map->instance_descriptors()->GetDetails(descriptor);
+  if (details.representation().IsDouble()) {
+    if (Tagged<HeapNumber> heap_number;
+        TryCast(*value, &heap_number) && std::isnan(heap_number->value())) {
+      value = isolate->factory()->nan_value();
+    }
+  }
   object->WriteToField(descriptor, details, *value);
   return true;
 }
@@ -4003,8 +3989,7 @@ Maybe<bool> JSObject::DefineOwnPropertyIgnoreAttributes(
                                                    accessors, attributes));
           }
 
-          return Object::SetPropertyWithAccessor(
-              it, Cast<AccessorInfo>(accessors), value, should_throw);
+          return Object::SetPropertyWithAccessor(it, value, should_throw);
         }
 
         it->ReconfigureDataProperty(value, attributes);
@@ -5300,7 +5285,7 @@ void JSObject::LazyRegisterPrototypeUser(DirectHandle<Map> user,
   // Contract: In line with InvalidatePrototypeChains()'s requirements,
   // leaf maps don't need to register as users, only prototypes do.
 #if V8_ENABLE_WEBASSEMBLY
-  DCHECK(user->is_prototype_map() || IsAnyWasmObjectMap(*user));
+  DCHECK(user->is_prototype_map() || IsWasmObjectMap(*user));
 #else
   DCHECK(user->is_prototype_map());
 #endif  // V8_ENABLE_WEBASSEMBLY
@@ -5376,7 +5361,7 @@ bool JSObject::UnregisterPrototypeUser(DirectHandle<Map> user,
   if (slot == PrototypeInfo::UNREGISTERED) return false;
 #if V8_ENABLE_WEBASSEMBLY
   DCHECK(prototype->map()->is_prototype_map() ||
-         IsAnyWasmObjectMap(prototype->map()));
+         IsWasmObjectMap(prototype->map()));
 #else
   DCHECK(prototype->map()->is_prototype_map());
 #endif  // V8_ENABLE_WEBASSEMBLY
@@ -5405,7 +5390,7 @@ namespace {
 // before jumping here.
 void InvalidateOnePrototypeValidityCellInternal(Tagged<Map> map) {
 #if V8_ENABLE_WEBASSEMBLY
-  DCHECK(map->is_prototype_map() || IsAnyWasmObjectMap(map));
+  DCHECK(map->is_prototype_map() || IsWasmObjectMap(map));
 #else
   DCHECK(map->is_prototype_map());
 #endif  // V8_ENABLE_WEBASSEMBLY

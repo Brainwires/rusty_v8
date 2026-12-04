@@ -89,7 +89,8 @@ TF_BUILTIN(DebugBreakTrampoline, CodeStubAssembler) {
 #ifdef V8_JS_LINKAGE_INCLUDES_DISPATCH_HANDLE
   auto dispatch_handle =
       UncheckedParameter<JSDispatchHandleT>(Descriptor::kJSDispatchHandle);
-  TNode<Uint16T> expected_parameter_count = DynamicJSParameterCount();
+  TNode<Uint16T> expected_parameter_count =
+      LoadParameterCountFromJSDispatchTable(dispatch_handle);
 #else
   auto dispatch_handle = InvalidDispatchHandleConstant();
   TNode<Uint16T> expected_parameter_count = Uint16Constant(0);
@@ -259,7 +260,7 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
     BIND(&next);
   }
 
-  void TrustedPointerWriteBarrier(SaveFPRegsMode fp_mode) {
+  void IndirectPointerWriteBarrier(SaveFPRegsMode fp_mode) {
     CSA_DCHECK(this, IsMarking());
 
     // For this barrier, the slot contains an index into a pointer table and not
@@ -267,15 +268,15 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
     // with the indirect pointer tag of the slot, so it cannot directly be
     // dereferenced but needs to be decoded first.
     TNode<IntPtrT> slot = UncheckedParameter<IntPtrT>(
-        TrustedPointerWriteBarrierDescriptor::kSlotAddress);
+        IndirectPointerWriteBarrierDescriptor::kSlotAddress);
     TNode<IntPtrT> object = BitcastTaggedToWord(UncheckedParameter<Object>(
-        TrustedPointerWriteBarrierDescriptor::kObject));
+        IndirectPointerWriteBarrierDescriptor::kObject));
     TNode<IntPtrT> tag = UncheckedParameter<IntPtrT>(
-        TrustedPointerWriteBarrierDescriptor::kTrustedPointerTag);
+        IndirectPointerWriteBarrierDescriptor::kIndirectPointerTag);
 
     TNode<ExternalReference> function = ExternalConstant(
         ExternalReference::
-            write_barrier_trusted_pointer_marking_from_code_function());
+            write_barrier_indirect_pointer_marking_from_code_function());
     CallCFunctionWithCallerSavedRegisters(
         function, MachineTypeOf<Int32T>::value, fp_mode,
         std::make_pair(MachineTypeOf<IntPtrT>::value, object),
@@ -576,7 +577,7 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
     Return(TrueConstant());
   }
 
-  void GenerateTrustedPointerBarrier(SaveFPRegsMode fp_mode) {
+  void GenerateIndirectPointerBarrier(SaveFPRegsMode fp_mode) {
     if (V8_DISABLE_WRITE_BARRIERS_BOOL) {
       Return(TrueConstant());
       return;
@@ -587,7 +588,7 @@ class WriteBarrierCodeStubAssembler : public CodeStubAssembler {
       return;
     }
 
-    TrustedPointerWriteBarrier(fp_mode);
+    IndirectPointerWriteBarrier(fp_mode);
     IncrementCounter(isolate()->counters()->write_barriers(), 1);
     Return(TrueConstant());
   }
@@ -625,12 +626,12 @@ TF_BUILTIN(RecordWriteIgnoreFP, WriteBarrierCodeStubAssembler) {
   GenerateRecordWrite(SaveFPRegsMode::kIgnore);
 }
 
-TF_BUILTIN(TrustedPointerBarrierSaveFP, WriteBarrierCodeStubAssembler) {
-  GenerateTrustedPointerBarrier(SaveFPRegsMode::kSave);
+TF_BUILTIN(IndirectPointerBarrierSaveFP, WriteBarrierCodeStubAssembler) {
+  GenerateIndirectPointerBarrier(SaveFPRegsMode::kSave);
 }
 
-TF_BUILTIN(TrustedPointerBarrierIgnoreFP, WriteBarrierCodeStubAssembler) {
-  GenerateTrustedPointerBarrier(SaveFPRegsMode::kIgnore);
+TF_BUILTIN(IndirectPointerBarrierIgnoreFP, WriteBarrierCodeStubAssembler) {
+  GenerateIndirectPointerBarrier(SaveFPRegsMode::kIgnore);
 }
 
 TF_BUILTIN(EphemeronKeyBarrierSaveFP, WriteBarrierCodeStubAssembler) {
@@ -864,15 +865,9 @@ class TSANRelaxedLoadCodeStubAssembler : public CodeStubAssembler {
   void GenerateTSANRelaxedLoad(SaveFPRegsMode fp_mode, int size) {
     TNode<ExternalReference> function = GetExternalReference(size);
     auto address = UncheckedParameter<IntPtrT>(TSANLoadDescriptor::kAddress);
-    auto shared_base =
-        UncheckedParameter<Object>(TSANLoadDescriptor::kSharedBase);
-    auto invoke_tsan_acquire =
-        UncheckedParameter<Int32T>(TSANLoadDescriptor::kInvokeTsanAcquire);
     CallCFunctionWithCallerSavedRegisters(
         function, MachineType::Int32(), fp_mode,
-        std::make_pair(MachineType::IntPtr(), address),
-        std::make_pair(MachineType::AnyTagged(), shared_base),
-        std::make_pair(MachineType::Int32(), invoke_tsan_acquire));
+        std::make_pair(MachineType::IntPtr(), address));
     Return(UndefinedConstant());
   }
 };
@@ -1266,13 +1261,13 @@ TF_BUILTIN(ForInEnumerate, CodeStubAssembler) {
 }
 
 TF_BUILTIN(ForInPrepare, CodeStubAssembler) {
-  // The {enumerator} is either a Map, a FixedArray, or a ForInEnumeratorHolder.
+  // The {enumerator} is either a Map or a FixedArray.
   auto enumerator = Parameter<HeapObject>(Descriptor::kEnumerator);
   auto index = Parameter<TaggedIndex>(Descriptor::kVectorIndex);
   auto feedback_vector = Parameter<FeedbackVector>(Descriptor::kFeedbackVector);
   TNode<UintPtrT> vector_index = Unsigned(TaggedIndexToIntPtr(index));
 
-  TNode<Union<FixedArray, ForInEnumeratorHolder>> cache_array;
+  TNode<FixedArray> cache_array;
   TNode<Smi> cache_length;
   ForInPrepare(enumerator, vector_index, feedback_vector, &cache_array,
                &cache_length, UpdateFeedbackMode::kGuaranteedFeedback);

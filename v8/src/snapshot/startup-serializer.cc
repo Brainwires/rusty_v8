@@ -120,6 +120,7 @@ void StartupSerializer::SerializeObjectImpl(Handle<HeapObject> obj,
     DisallowGarbageCollection no_gc;
     Tagged<HeapObject> raw = *obj;
     DCHECK(!IsInstructionStream(raw));
+    if (SerializeHotObject(raw)) return;
     if (IsRootAndHasBeenSerialized(raw) && SerializeRoot(raw)) return;
   }
 
@@ -173,7 +174,6 @@ void StartupSerializer::SerializeWeakReferencesAndDeferred() {
   isolate()->heap()->IterateWeakRoots(
       this, base::EnumSet<SkipRoot>{SkipRoot::kUnserializable});
   SerializeDeferredObjects();
-  OptimizeBackReferences();
   Pad();
 }
 
@@ -191,8 +191,7 @@ void StartupSerializer::SerializeStrongReferences(
   isolate->heap()->IterateSmiRoots(this);
   isolate->heap()->IterateRoots(
       this, base::EnumSet<SkipRoot>{SkipRoot::kUnserializable, SkipRoot::kWeak,
-                                    SkipRoot::kTracedHandles,
-                                    SkipRoot::kReadOnlyBuiltins});
+                                    SkipRoot::kTracedHandles});
 }
 
 SerializedHandleChecker::SerializedHandleChecker(

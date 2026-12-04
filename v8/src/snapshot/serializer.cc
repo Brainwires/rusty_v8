@@ -4,15 +4,10 @@
 
 #include "src/snapshot/serializer.h"
 
-#include <algorithm>
-#include <cstring>
-
 #include "include/v8-internal.h"
 #include "src/base/logging.h"
-#include "src/base/unique-array.h"
 #include "src/codegen/assembler-inl.h"
 #include "src/common/globals.h"
-#include "src/common/synchronization-point-support.h"
 #include "src/handles/global-handles-inl.h"
 #include "src/heap/heap-inl.h"  // For Space::identity().
 #include "src/heap/mutable-page-inl.h"
@@ -31,7 +26,6 @@
 #include "src/objects/smi.h"
 #include "src/sandbox/check.h"
 #include "src/sandbox/js-dispatch-table-inl.h"
-#include "src/sandbox/sandbox.h"
 #include "src/snapshot/embedded/embedded-data.h"
 #include "src/snapshot/serializer-deserializer.h"
 #include "src/snapshot/serializer-inl.h"
@@ -41,6 +35,7 @@ namespace internal {
 
 Serializer::Serializer(Isolate* isolate, Snapshot::SerializerFlags flags)
     : isolate_(isolate),
+      hot_objects_(isolate->heap()),
       reference_map_(isolate),
       external_reference_encoder_(isolate),
       root_index_map_(isolate),
@@ -157,38 +152,13 @@ void Serializer::SerializeDeferredObjects() {
   WHILE_WITH_HANDLE_SCOPE(isolate(), !deferred_objects_.empty()) {
     Handle<HeapObject> obj = handle(deferred_objects_.Pop(), isolate());
 
-    const SerializerReference* back_reference =
-        reference_map()->LookupReference(obj);
-    if (back_reference != nullptr) {
-      if (v8_flags.trace_serializer) {
-        PrintF(" Deferred heap object ");
-        ShortPrint(*obj);
-        PrintF(" was already serialized\n");
-      }
-      continue;
-    }
-
-    if (v8_flags.trace_serializer) {
-      PrintF(" Encoding deferred heap object\n");
-    }
-    SerializeDeferredObject(obj);
+    ObjectSerializer obj_serializer(this, obj, &sink_);
+    obj_serializer.SerializeDeferred();
   }
   sink_.Put(kSynchronize, "Finished with deferred objects");
 }
 
-void Serializer::SerializeDeferredObject(Handle<HeapObject> obj) {
-  ObjectSerializer obj_serializer(this, obj, &sink_);
-  obj_serializer.Serialize(SlotType::kAnySlot);
-}
-
 void Serializer::SerializeObject(Handle<HeapObject> obj, SlotType slot_type) {
-  if (IsInaccessible(*obj)) {
-    // Only some roots are inaccessible.
-    bool result = SerializeRoot(*obj);
-    DCHECK(result);
-    USE(result);
-    return;
-  }
   if (IsThinString(*obj)) {
     // ThinStrings are just an indirection to an internalized string, so elide
     // the indirection and serialize the actual string directly.
@@ -200,7 +170,6 @@ void Serializer::SerializeObject(Handle<HeapObject> obj, SlotType slot_type) {
       // For now just serialize the BytecodeArray instead of baseline code.
       // TODO(v8:11429,pthier): Handle Baseline code in cases we want to
       // serialize it.
-      SBXCHECK(OutsideSandbox(code.address()));
       obj = handle(code->bytecode_or_interpreter_data(), isolate());
     } else {
       CHECK(code->is_builtin());
@@ -249,6 +218,21 @@ bool Serializer::SerializeRoot(Tagged<HeapObject> obj) {
   return false;
 }
 
+bool Serializer::SerializeHotObject(Tagged<HeapObject> obj) {
+  DisallowGarbageCollection no_gc;
+  // Encode a reference to a hot object by its index in the working set.
+  int index = hot_objects_.Find(obj);
+  if (index == HotObjectsList::kNotFound) return false;
+  DCHECK(index >= 0 && index < kHotObjectCount);
+  if (v8_flags.trace_serializer) {
+    PrintF(" Encoding hot object %d:", index);
+    ShortPrint(obj);
+    PrintF("\n");
+  }
+  sink_.Put(HotObject::Encode(index), "HotObject");
+  return true;
+}
+
 bool Serializer::SerializeBackReference(Tagged<HeapObject> obj) {
   DisallowGarbageCollection no_gc;
   const SerializerReference* reference = reference_map_.LookupReference(obj);
@@ -271,6 +255,7 @@ bool Serializer::SerializeBackReference(Tagged<HeapObject> obj) {
       PrintF("\n");
     }
 
+    sink_.Put(kBackref, "Backref");
     PutBackReference(obj, *reference);
   }
   return true;
@@ -318,6 +303,7 @@ void Serializer::PutRoot(RootIndex root) {
   } else {
     sink_.Put(kRootArray, "RootSerialization");
     sink_.PutUint30(root_index, "root_index");
+    hot_objects_.Add(object);
   }
 }
 
@@ -339,17 +325,9 @@ void Serializer::PutSmiRoot(FullObjectSlot slot) {
 
 void Serializer::PutBackReference(Tagged<HeapObject> object,
                                   SerializerReference reference) {
-  uint32_t index = reference.back_ref_index();
-  DCHECK_EQ(object, *back_refs_[index]);
-  uint32_t pos = static_cast<uint32_t>(sink_.Position());
-  sink_.Put(kBackref, "Backref");
-  sink_.PutUint30(index, "BackRefIndex");
-  uint8_t len = static_cast<uint8_t>(sink_.Position() - pos);
-  backref_locations_.push_back({pos, index, len});
-  if (index >= backref_counts_.size()) {
-    backref_counts_.resize(num_back_refs_, 0);
-  }
-  backref_counts_[index]++;
+  DCHECK_EQ(object, *back_refs_[reference.back_ref_index()]);
+  sink_.PutUint30(reference.back_ref_index(), "BackRefIndex");
+  hot_objects_.Add(object);
 }
 
 void Serializer::PutAttachedReference(SerializerReference reference) {
@@ -448,74 +426,7 @@ void Serializer::ResolvePendingObject(Tagged<HeapObject> obj) {
   }
 }
 
-void Serializer::OptimizeBackReferences() {
-  std::vector<uint32_t> candidates;
-  for (uint32_t i = 0; i < backref_counts_.size(); i++) {
-    if (backref_counts_[i] >= 2) {
-      candidates.push_back(i);
-    }
-  }
-  if (candidates.empty()) {
-    backref_locations_.clear();
-    backref_counts_.clear();
-    return;
-  }
-
-  if (candidates.size() > kFixedBackrefCount) {
-    std::partial_sort(candidates.begin(),
-                      candidates.begin() + kFixedBackrefCount, candidates.end(),
-                      [this](uint32_t a, uint32_t b) {
-                        if (backref_counts_[a] != backref_counts_[b]) {
-                          return backref_counts_[a] > backref_counts_[b];
-                        }
-                        return a > b;
-                      });
-    candidates.resize(kFixedBackrefCount);
-  }
-
-  // -1: not selected; -2: selected, awaiting 1st occurrence; >= 0: fixed slot.
-  std::vector<int16_t> fixed_slot(backref_counts_.size(), -1);
-  for (uint32_t index : candidates) {
-    fixed_slot[index] = -2;
-  }
-
-  uint8_t* data = sink_.MutableData();
-  size_t read_pos = 0;
-  size_t write_pos = 0;
-  int16_t next_slot = 0;
-
-  for (const BackrefLocation& loc : backref_locations_) {
-    int16_t slot = fixed_slot[loc.index];
-    if (slot == -1) continue;
-    if (slot == -2) {
-      DCHECK_EQ(data[loc.position], kBackref);
-      data[loc.position] = kRegisterFixedBackref;
-      fixed_slot[loc.index] = next_slot++;
-      continue;
-    }
-    size_t span = loc.position - read_pos;
-    if (write_pos != read_pos && span > 0) {
-      std::memmove(data + write_pos, data + read_pos, span);
-    }
-    write_pos += span;
-    data[write_pos++] = FixedBackref::Encode(slot);
-    read_pos = loc.position + loc.length;
-  }
-
-  if (write_pos != read_pos) {
-    size_t tail = sink_.Position() - read_pos;
-    if (tail > 0) {
-      std::memmove(data + write_pos, data + read_pos, tail);
-    }
-    write_pos += tail;
-    sink_.Resize(write_pos);
-  }
-  backref_locations_.clear();
-  backref_counts_.clear();
-}
-
 void Serializer::Pad(int padding_offset) {
-  DCHECK(backref_locations_.empty());
   // The non-branching GetInt will read up to 3 bytes too far, so we need
   // to pad the snapshot to make sure we don't read over the end.
   for (unsigned i = 0; i < sizeof(int32_t) - 1; i++) {
@@ -561,18 +472,17 @@ void Serializer::ObjectSerializer::SerializePrologue(SnapshotSpace space,
                       code_name));
   }
 
-  SBXCHECK_GT(size, kTaggedSize);
-  SBXCHECK(IsAligned(size, kTaggedSize));
-
   if (IsMetaMap(*object_)) {
     if (map == ReadOnlyRoots(isolate()).meta_map()) {
       DCHECK_EQ(space, SnapshotSpace::kReadOnlyHeap);
       sink_->Put(kNewContextlessMetaMap, "NewContextlessMetaMap");
+      sink_->PutUint30(size >> kObjectAlignmentBits, "ObjectSizeInWords");
       sink_->PutUint30(map->instance_type(), "MetaMapInstanceType");
     } else {
       DCHECK_EQ(space, SnapshotSpace::kOld);
       DCHECK(IsContext(map->native_context_or_null()));
       sink_->Put(kNewContextfulMetaMap, "NewContextfulMetaMap");
+      sink_->PutUint30(size >> kObjectAlignmentBits, "ObjectSizeInWords");
       sink_->PutUint30(map->instance_type(), "MetaMapInstanceType");
 
       // Defer serialization of the native context in order to break
@@ -598,6 +508,9 @@ void Serializer::ObjectSerializer::SerializePrologue(SnapshotSpace space,
   } else {
     sink_->Put(NewObject::Encode(space), "NewObject");
 
+    // TODO(leszeks): Skip this when the map has a fixed size.
+    sink_->PutUint30(size >> kObjectAlignmentBits, "ObjectSizeInWords");
+
     // Until the space for the object is allocated, it is considered "pending".
     serializer_->RegisterObjectIsPending(*object_);
 
@@ -607,10 +520,6 @@ void Serializer::ObjectSerializer::SerializePrologue(SnapshotSpace space,
     // deferred.
     DCHECK(IsMap(map));
     serializer_->SerializeObject(handle(map, isolate()), SlotType::kMapSlot);
-    // The deserializer reads the size of fixed-size objects from their map.
-    if (map->instance_size_in_words() == kVariableSizeSentinel) {
-      sink_->PutUint30(size >> kObjectAlignmentBits, "ObjectSizeInWords");
-    }
     if (IsExtendedMap(*object_)) {
       // Extended maps store their actual size in bit_field_ex_, write it
       // upfront to make sure the ExtendedMap size can be fully initialized,
@@ -633,7 +542,8 @@ void Serializer::ObjectSerializer::SerializePrologue(SnapshotSpace space,
     // object cannot be referenced.
     if (V8_ENABLE_SANDBOX_BOOL && IsExposedTrustedObject(*object_)) {
       SBXCHECK_EQ(space, SnapshotSpace::kTrusted);
-      sink_->Put(kInitializeSelfTrustedPointer, "InitializeSelfTrustedPointer");
+      sink_->Put(kInitializeSelfIndirectPointer,
+                 "InitializeSelfIndirectPointer");
     }
 
     // Now that the object is allocated, we can resolve pending references to
@@ -795,71 +705,30 @@ void Serializer::ObjectSerializer::SerializeExternalString() {
 void Serializer::ObjectSerializer::SerializeExternalStringAsSequentialString() {
   // Instead of serializing this as an external string, we serialize
   // an imaginary sequential string with the same content.
+  ReadOnlyRoots roots(isolate());
   DCHECK(IsExternalString(*object_));
   DirectHandle<ExternalString> string = Cast<ExternalString>(object_);
   uint32_t length = string->length();
-  bool one_byte = IsExternalOneByteString(*object_);
-  const uint8_t* content;
-  if (one_byte) {
-    const auto* ext_resource = Cast<ExternalOneByteString>(string)->resource();
-    SBXCHECK_EQ(length, ext_resource->length());
-    content = reinterpret_cast<const uint8_t*>(ext_resource->data());
-  } else {
-    const auto* ext_resource = Cast<ExternalTwoByteString>(string)->resource();
-    SBXCHECK_EQ(length, ext_resource->length());
-    content = reinterpret_cast<const uint8_t*>(ext_resource->data());
-  }
-  SerializeStringAsSequentialString(one_byte, length, content);
-}
-
-void Serializer::ObjectSerializer::SerializeSlicedStringAsSequentialString() {
-  // Instead of serializing this as a sliced string, we serialize an imaginary
-  // sequential string with the same content, so that it does not depend on its
-  // parent.
-  DCHECK(IsSlicedString(*object_));
-  DisallowGarbageCollection no_gc;
-  String::FlatContent flat = Cast<String>(*object_)->GetFlatContent(no_gc);
-  DCHECK(flat.IsFlat());
-  uint32_t length = flat.length();
-  if (flat.IsOneByte()) {
-    SerializeStringAsSequentialString(true, length,
-                                      flat.ToOneByteVector().begin());
-    return;
-  }
-  base::Vector<const base::uc16> chars = flat.ToUC16Vector();
-  if (String::IsOneByte(chars.begin(), length)) {
-    // The parent of the slice is two-byte, but its contents are one-byte, so
-    // serialize a one-byte string (which is also what copying them would
-    // create).
-    base::UniqueArray<uint8_t> one_byte =
-        base::UniqueArray<uint8_t>::NewForOverwrite(length);
-    CopyChars(one_byte.begin(), chars.begin(), length);
-    SerializeStringAsSequentialString(true, length, one_byte.begin());
-    return;
-  }
-  SerializeStringAsSequentialString(
-      false, length, reinterpret_cast<const uint8_t*>(chars.begin()));
-}
-
-void Serializer::ObjectSerializer::SerializeStringAsSequentialString(
-    bool one_byte, uint32_t length, const uint8_t* content) {
-  ReadOnlyRoots roots(isolate());
-  DirectHandle<String> string = Cast<String>(object_);
   Tagged<Map> map;
   int content_size;
   int allocation_size;
+  const uint8_t* resource;
   // Find the map and size for the imaginary sequential string.
   bool internalized = IsInternalizedString(*object_);
-  if (one_byte) {
+  if (IsExternalOneByteString(*object_)) {
     map = internalized ? roots.internalized_one_byte_string_map()
                        : roots.seq_one_byte_string_map();
     allocation_size = SeqOneByteString::SizeFor(length);
     content_size = length * kCharSize;
+    resource = reinterpret_cast<const uint8_t*>(
+        Cast<ExternalOneByteString>(string)->resource()->data());
   } else {
     map = internalized ? roots.internalized_two_byte_string_map()
                        : roots.seq_two_byte_string_map();
     allocation_size = SeqTwoByteString::SizeFor(length);
     content_size = length * kShortSize;
+    resource = reinterpret_cast<const uint8_t*>(
+        Cast<ExternalTwoByteString>(string)->resource()->data());
   }
 
   SnapshotSpace space = SnapshotSpace::kOld;
@@ -875,16 +744,13 @@ void Serializer::ObjectSerializer::SerializeStringAsSequentialString(
   sink_->PutUint30(slots_to_output, "length");
 
   // Serialize string header (except for map).
-  static_assert(offsetof(SeqString, raw_hash_field_) == sizeof(HeapObject));
-  static_assert(offsetof(SeqString, length_) ==
-                offsetof(SeqString, raw_hash_field_) + sizeof(uint32_t));
-  static_assert(sizeof(SeqString) ==
-                sizeof(HeapObject) + sizeof(uint32_t) + sizeof(uint32_t));
-  sink_->PutUint32(string->raw_hash_field(), "StringHash");
-  sink_->PutUint32(length, "StringLength");
+  uint8_t* string_start = reinterpret_cast<uint8_t*>(string->address());
+  for (size_t i = sizeof(HeapObject); i < sizeof(SeqString); i++) {
+    sink_->Put(string_start[i], "StringHeader");
+  }
 
   // Serialize string content.
-  sink_->PutRaw(content, content_size, "StringContent");
+  sink_->PutRaw(resource, content_size, "StringContent");
 
   // Since the allocation size is rounded up to object alignment, there
   // maybe left-over bytes that need to be padded.
@@ -962,11 +828,6 @@ void Serializer::ObjectSerializer::Serialize(SlotType slot_type) {
   InstanceType instance_type = object_->map()->instance_type();
   if (InstanceTypeChecker::IsExternalString(instance_type)) {
     SerializeExternalString();
-    return;
-  }
-  if (InstanceTypeChecker::IsSlicedString(instance_type) &&
-      serializer_->SerializeSlicedStringsAsSequentialStrings()) {
-    SerializeSlicedStringAsSequentialString();
     return;
   }
   if (InstanceTypeChecker::IsJSTypedArray(instance_type)) {
@@ -1050,6 +911,25 @@ void Serializer::ObjectSerializer::SerializeObject() {
   bytes_processed_so_far_ = kTaggedSize;
 
   SerializeContent(map, size);
+}
+
+void Serializer::ObjectSerializer::SerializeDeferred() {
+  const SerializerReference* back_reference =
+      serializer_->reference_map()->LookupReference(object_);
+
+  if (back_reference != nullptr) {
+    if (v8_flags.trace_serializer) {
+      PrintF(" Deferred heap object ");
+      ShortPrint(*object_);
+      PrintF(" was already serialized\n");
+    }
+    return;
+  }
+
+  if (v8_flags.trace_serializer) {
+    PrintF(" Encoding deferred heap object\n");
+  }
+  Serialize(SlotType::kAnySlot);
 }
 
 void Serializer::ObjectSerializer::SerializeContent(Tagged<Map> map, int size) {
@@ -1208,9 +1088,6 @@ void Serializer::ObjectSerializer::OutputExternalReference(
       sink_->PutRaw(reinterpret_cast<uint8_t*>(&target), target_size,
                     "raw pointer");
     }
-  } else if (sandboxify && serializer_->SerializeTrustedExternalReference(
-                               encoded_reference, tag)) {
-    return;
   } else if (encoded_reference.is_from_api()) {
     if (sandboxify) {
       sink_->Put(kSandboxedApiReference, "SandboxedApiRef");
@@ -1286,30 +1163,31 @@ void Serializer::ObjectSerializer::VisitExternalPointer(
       // resource_data_ is initialized in PostProcessExternalString, and
       // extension_ in PostProcessNewJSReceiver. Serializing them as null also
       // keeps the snapshot deterministic, as both hold values that are only
-      // meaningful within the serializing isolate. They are written as raw
-      // data, so that they need no external reference.
-      static_assert(kExternalPointerSlotSize % kTaggedSize == 0);
-      sink_->Put(FixedRawDataWithSize::Encode(kExternalPointerSlotSize >>
-                                              kTaggedSizeLog2),
-                 "FixedRawData");
-      sink_->PutRaw(reinterpret_cast<const uint8_t*>(&kNullExternalPointer),
-                    kExternalPointerSlotSize, "null external pointer");
-    } else {
-      const bool sandboxify = V8_ENABLE_SANDBOX_BOOL;
-      OutputExternalReference(value, kSystemPointerSize, sandboxify, tag);
+      // meaningful within the serializing isolate.
+      value = kNullAddress;
+      tag = kExternalPointerNullTag;
     }
+    const bool sandboxify = V8_ENABLE_SANDBOX_BOOL;
+    OutputExternalReference(value, kSystemPointerSize, sandboxify, tag);
     bytes_processed_so_far_ += kExternalPointerSlotSize;
   } else {
     // Serialization of external references in other objects is handled
     // elsewhere or not supported.
-    // See ContextSerializer::SerializeObjectWithEmbedderFields().
-    DCHECK(InstanceTypeChecker::IsJSObject(instance_type) &&
-           Cast<JSObject>(host)->GetEmbedderFieldCount() > 0);
+    DCHECK(
+        // Serialization of external pointers stored in
+        // JSSynchronizationPrimitive is not supported.
+        // TODO(v8:12547): JSSynchronizationPrimitives should also be sanitized
+        // to always be serialized in an unlocked state.
+        InstanceTypeChecker::IsJSSynchronizationPrimitive(instance_type) ||
+        // See ContextSerializer::SerializeObjectWithEmbedderFields().
+        (InstanceTypeChecker::IsJSObject(instance_type) &&
+         Cast<JSObject>(host)->GetEmbedderFieldCount() > 0));
   }
 }
 
-void Serializer::ObjectSerializer::VisitTrustedPointer(
-    Tagged<HeapObject> host, TrustedPointerSlot slot, TrustedPointerMode mode) {
+void Serializer::ObjectSerializer::VisitIndirectPointer(
+    Tagged<HeapObject> host, IndirectPointerSlot slot,
+    IndirectPointerMode mode) {
 #ifdef V8_ENABLE_SANDBOX
   // If the slot is empty (i.e. contains a null handle), then we can just skip
   // it since in that case the correct action is to encode the null handle as
@@ -1324,12 +1202,12 @@ void Serializer::ObjectSerializer::VisitTrustedPointer(
   Handle<HeapObject> slot_value(Cast<HeapObject>(slot.load(isolate())),
                                 isolate());
   CHECK(IsHeapObject(*slot_value));
-  bytes_processed_so_far_ += kTrustedPointerSize;
+  bytes_processed_so_far_ += kIndirectPointerSize;
 
   // Currently we cannot see pending objects here, but we may need to support
   // them in the future. They should already be supported by the deserializer.
   CHECK(!serializer_->SerializePendingObject(*slot_value));
-  sink_->Put(kTrustedPointerPrefix, "TrustedPointer");
+  sink_->Put(kIndirectPointerPrefix, "IndirectPointer");
   serializer_->SerializeObject(slot_value, SlotType::kAnySlot);
 #else
   UNREACHABLE();
@@ -1337,16 +1215,16 @@ void Serializer::ObjectSerializer::VisitTrustedPointer(
 }
 
 void Serializer::ObjectSerializer::VisitTrustedPointerTableEntry(
-    Tagged<HeapObject> host, TrustedPointerSlot slot) {
+    Tagged<HeapObject> host, IndirectPointerSlot slot) {
 #ifdef V8_ENABLE_SANDBOX
   // These fields only exist on the ExposedTrustedObject class, and they are
   // located directly after the Map word.
   DCHECK_EQ(bytes_processed_so_far_,
-            offsetof(ExposedTrustedObject, self_trusted_pointer_));
+            offsetof(ExposedTrustedObject, self_indirect_pointer_));
 
-  // Nothing to do here. We already emitted the kInitializeSelfTrustedPointer
+  // Nothing to do here. We already emitted the kInitializeSelfIndirectPointer
   // after processing the Map word in SerializePrologue.
-  bytes_processed_so_far_ += kTrustedPointerSize;
+  bytes_processed_so_far_ += kIndirectPointerSize;
 #else
   UNREACHABLE();
 #endif
@@ -1354,7 +1232,6 @@ void Serializer::ObjectSerializer::VisitTrustedPointerTableEntry(
 
 void Serializer::ObjectSerializer::VisitProtectedPointer(
     Tagged<TrustedObject> host, ProtectedPointerSlot slot) {
-  SBXCHECK(OutsideSandbox(host.address()));
   Tagged<Object> content = slot.load(isolate());
 
   // Similar to the indirect pointer case, if the slot is empty (i.e. contains
@@ -1377,7 +1254,6 @@ void Serializer::ObjectSerializer::VisitProtectedPointer(
 
 void Serializer::ObjectSerializer::VisitProtectedPointer(
     Tagged<TrustedObject> host, ProtectedMaybeObjectSlot slot) {
-  SBXCHECK(OutsideSandbox(host.address()));
   Tagged<MaybeObject> maybe_content = slot.load();
   // Empty slots (Smi::zero()) and Smi slots can be skipped here.
   if (maybe_content.IsSmi()) return;
@@ -1451,7 +1327,7 @@ void OutputRawWithCustomField(SnapshotByteSink* sink, Address object_start,
                               const uint8_t* field_value) {
   int offset = field_offset - written_so_far;
   if (0 <= offset && offset < bytes_to_write) {
-    SBXCHECK_GE(bytes_to_write, offset + field_size);
+    DCHECK_GE(bytes_to_write, offset + field_size);
     sink->PutRaw(reinterpret_cast<uint8_t*>(object_start + written_so_far),
                  offset, "Bytes");
     sink->PutRaw(field_value, field_size, "Bytes");
@@ -1472,10 +1348,10 @@ void Serializer::ObjectSerializer::OutputRawData(Address up_to) {
   int up_to_offset = static_cast<int>(up_to - object_start);
   int to_skip = up_to_offset - bytes_processed_so_far_;
   int bytes_to_output = to_skip;
-  SBXCHECK(IsAligned(bytes_to_output, kTaggedSize));
+  DCHECK(IsAligned(bytes_to_output, kTaggedSize));
   int tagged_to_output = bytes_to_output / kTaggedSize;
   bytes_processed_so_far_ += to_skip;
-  SBXCHECK_GE(to_skip, 0);
+  DCHECK_GE(to_skip, 0);
   if (bytes_to_output != 0) {
     DCHECK(to_skip == bytes_to_output);
     if (tagged_to_output <= kFixedRawDataCount) {
@@ -1523,20 +1399,6 @@ void Serializer::ObjectSerializer::OutputRawData(Address up_to) {
       OutputRawWithCustomField(sink_, object_start, base, bytes_to_output,
                                offsetof(JSArrayBuffer, backing_store_),
                                sizeof(field_value), field_value);
-    } else if (IsUncompiledDataWithoutPreparseDataWithJob(*object_)) {
-      // The job field contains a raw pointer that is not valid after
-      // deserialization, so write zeros instead.
-      static uint8_t field_value[kSystemPointerSize] = {0};
-      OutputRawWithCustomField(
-          sink_, object_start, base, bytes_to_output,
-          offsetof(UncompiledDataWithoutPreparseDataWithJob, job_),
-          sizeof(field_value), field_value);
-    } else if (IsUncompiledDataWithPreparseDataAndJob(*object_)) {
-      static uint8_t field_value[kSystemPointerSize] = {0};
-      OutputRawWithCustomField(
-          sink_, object_start, base, bytes_to_output,
-          offsetof(UncompiledDataWithPreparseDataAndJob, job_),
-          sizeof(field_value), field_value);
     } else if (IsSeqString(*object_)) {
       // SeqStrings may contain padding. Serialize the padding bytes as 0s to
       // make the snapshot content deterministic.
@@ -1550,22 +1412,19 @@ void Serializer::ObjectSerializer::OutputRawData(Address up_to) {
                     data_bytes_to_output, "SeqStringData");
       sink_->PutN(sizes.padding_size, 0, "SeqStringPadding");
     } else {
-#ifdef V8_ENABLE_TEST_ONLY_SYNC_POINTS
-      if (IsScopeInfo(*object_) &&
-          Cast<ScopeInfo>(*object_)->HasInferredFunctionName()) {
-        Tagged<ScopeInfo> scope_info = Cast<ScopeInfo>(*object_);
-        Tagged<Object> inferred_name = scope_info->inferred_function_name();
-        if (IsString(inferred_name) &&
-            Cast<String>(inferred_name)->length() > 0 &&
-            up_to_offset >= scope_info->InferredFunctionNameOffset()) {
-          SYNCHRONIZATION_POINT_TEST_ONLY("SerializerOutputRawDataScopeInfo");
-        }
-      }
-#endif
       sink_->PutRaw(reinterpret_cast<uint8_t*>(object_start + base),
                     bytes_to_output, "Bytes");
     }
   }
+}
+
+Serializer::HotObjectsList::HotObjectsList(Heap* heap) : heap_(heap) {
+  strong_roots_entry_ = heap->RegisterStrongRoots(
+      "Serializer::HotObjectsList", FullObjectSlot(&circular_queue_[0]),
+      FullObjectSlot(&circular_queue_[kSize]));
+}
+Serializer::HotObjectsList::~HotObjectsList() {
+  heap_->UnregisterStrongRoots(strong_roots_entry_);
 }
 
 DirectHandle<FixedArray> ObjectCacheIndexMap::Values(Isolate* isolate) {
@@ -1587,11 +1446,11 @@ DirectHandle<FixedArray> ObjectCacheIndexMap::Values(Isolate* isolate) {
 
 bool Serializer::SerializeReadOnlyObjectReference(Tagged<HeapObject> obj,
                                                   SnapshotByteSink* sink) {
-  if (!HeapLayout::InReadOnlySpace(obj)) return false;
+  if (!ReadOnlyHeap::Contains(obj)) return false;
 
   // For objects on the read-only heap, never serialize the object, but instead
   // create a back reference that encodes the page number as the chunk_index and
-  // the aligned offset within the page.
+  // the offset within the page as the chunk_offset.
   Address address = obj.address();
   BasePage* chunk = BasePage::FromAddress(isolate(), address);
   uint32_t chunk_index = 0;
@@ -1602,12 +1461,9 @@ bool Serializer::SerializeReadOnlyObjectReference(Tagged<HeapObject> obj,
     ++chunk_index;
   }
   uint32_t chunk_offset = static_cast<uint32_t>(chunk->Offset(address));
-  DCHECK(IsAligned(chunk_offset, kObjectAlignment));
-  DCHECK_LT(chunk_offset, kRegularPageSize);
-  uint32_t encoded = (chunk_index << kReadOnlyHeapRefOffsetBits) |
-                     (chunk_offset >> kObjectAlignmentBits);
   sink->Put(kReadOnlyHeapRef, "ReadOnlyHeapRef");
-  sink->PutUint30(encoded, "ReadOnlyHeapRef");
+  sink->PutUint30(chunk_index, "ReadOnlyHeapRefChunkIndex");
+  sink->PutUint30(chunk_offset, "ReadOnlyHeapRefChunkOffset");
   return true;
 }
 

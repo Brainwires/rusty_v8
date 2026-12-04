@@ -14,11 +14,11 @@
 #include <ratio>
 #include <time.h>
 
-#ifdef _WIN32
+#if defined(_LIBCPP_WIN32API)
 #  include "time_utils.h"
 #endif
 
-#ifdef _WIN32
+#if defined(_LIBCPP_WIN32API)
 #  define WIN32_LEAN_AND_MEAN
 #  define NOMINMAX
 #  include <windows.h>
@@ -51,7 +51,7 @@ _LIBCPP_DIAGNOSTIC_POP
 
 _FilesystemClock::time_point _FilesystemClock::now() noexcept {
   typedef chrono::duration<rep> __secs;
-#if defined(_WIN32)
+#if defined(_LIBCPP_WIN32API)
   typedef chrono::duration<rep, nano> __nsecs;
   FILETIME time;
   GetSystemTimeAsFileTime(&time);
