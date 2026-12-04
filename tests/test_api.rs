@@ -10116,6 +10116,14 @@ fn wasm_streaming_callback() {
   assert!(global.get(scope, name).unwrap().is_null());
 
   ws.finish();
+  // V8 defers WasmStreaming::Finish to a non-nestable foreground task
+  // ("[wasm][streaming] Always defer WasmStreaming::Finish", crbug 590127500),
+  // so run it; the default resolve callback then runs the microtasks.
+  while v8::Platform::pump_message_loop(
+    &v8::V8::get_current_platform(),
+    scope,
+    false, // don't block if there are no tasks
+  ) {}
   assert!(!scope.has_pending_background_tasks());
 
   let result = global.get(scope, name).unwrap();
