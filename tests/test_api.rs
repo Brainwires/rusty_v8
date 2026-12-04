@@ -1403,6 +1403,97 @@ fn terminate_execution() {
   t.join().expect("join t");
 }
 
+// V8 15.x's Turboshaft dropped the stack check of a TurboFan-compiled loop
+// whose body allocates a constant-length array of more than 16 elements: the
+// counted loop that initializes the array's elements has no stack check of its
+// own, and the loop stack-check elision removed the enclosing loop's in its
+// place. Such a loop never observed `terminate_execution` from another thread
+// (denoland/rusty_v8#2088), so neither a watchdog nor a worker's termination
+// could stop it. denext/patches/v8/0005-turboshaft-Remove-only-a-small-loop-s-
+// own-stack-checks.patch keeps the enclosing loop's check.
+//
+// The isolate runs on its own thread so that a loop that ignores the request
+// fails this test after 5 s instead of hanging it.
+#[cfg(not(target_os = "android"))]
+#[test]
+fn terminate_execution_optimized_array_fill_loop() {
+  let _setup_guard = setup::parallel_test();
+  let (handle_tx, handle_rx) = std::sync::mpsc::channel::<v8::IsolateHandle>();
+  let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
+  let (done_tx, done_rx) = std::sync::mpsc::channel::<bool>();
+
+  let t = std::thread::spawn(move || {
+    let isolate = &mut v8::Isolate::new(Default::default());
+    handle_tx.send(isolate.thread_safe_handle()).unwrap();
+    v8::scope!(let scope, isolate);
+    let context = v8::Context::new(scope, Default::default());
+    let scope = &mut v8::ContextScope::new(scope, context);
+
+    // Compile `f` with TurboFan (the test harness passes
+    // --allow_natives_syntax): `new Array(64)` is inlined, and its element
+    // initialization is the counted inner loop without a stack check.
+    let status = eval(
+      scope,
+      r#"
+        function f(limit) {
+          let x;
+          for (let i = 0; i !== limit; i++) {
+            x = new Array(64).fill(1);
+          }
+          return x;
+        }
+        %PrepareFunctionForOptimization(f);
+        f(10);
+        f(10);
+        %OptimizeFunctionOnNextCall(f);
+        f(10);
+        %GetOptimizationStatus(f)
+      "#,
+    )
+    .unwrap()
+    .int32_value(scope)
+    .unwrap();
+    // OptimizationStatus::kTurboFanned (src/runtime/runtime.h).
+    const TURBOFANNED: i32 = 1 << 5;
+    assert_ne!(
+      status & TURBOFANNED,
+      0,
+      "f was not compiled with TurboFan (optimization status {status:#x})"
+    );
+    ready_tx.send(()).unwrap();
+
+    // Runs until terminated.
+    let source = v8::String::new(scope, "f(-1)").unwrap();
+    let script = v8::Script::compile(scope, source, None).unwrap();
+    let result = script.run(scope);
+    done_tx.send(result.is_none()).unwrap();
+
+    // The isolate is usable again after the termination.
+    assert_eq!(eval(scope, "1+1").unwrap().int32_value(scope), Some(2));
+  });
+
+  let handle = handle_rx.recv().unwrap();
+  ready_rx
+    .recv()
+    .expect("the isolate's thread failed before running the loop");
+  // Let the optimized loop run before requesting termination.
+  std::thread::sleep(std::time::Duration::from_millis(200));
+  assert!(handle.terminate_execution());
+  match done_rx.recv_timeout(std::time::Duration::from_secs(5)) {
+    Ok(terminated) => {
+      assert!(
+        terminated,
+        "the script returned instead of being terminated"
+      )
+    }
+    Err(_) => panic!(
+      "the TurboFan-compiled Array.prototype.fill loop ignored \
+       terminate_execution for 5 s (denoland/rusty_v8#2088)"
+    ),
+  }
+  t.join().expect("join t");
+}
+
 // TODO(ry) This test should use threads
 #[test]
 fn request_interrupt_small_scripts() {

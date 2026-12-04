@@ -3,6 +3,64 @@
 This fork builds rusty_v8 for the Brainwires Deno fork (denext's runtime). It exists to ship V8
 security fixes that upstream rusty_v8 has not released yet. It is not published to crates.io.
 
+## `v158.0.0-denext.2`: TerminateExecution reaches every TurboFan loop
+
+V8 is unchanged (15.8.62.91, `db963f4202`); the crate is `158.0.0+denext.2`. The `denext/patches/v8`
+series grows to 5 with a denext-authored V8 fix:
+`0005-turboshaft-Remove-only-a-small-loop-s-own-stack-checks.patch`.
+
+**The bug** (denoland/rusty_v8#2088, open upstream, V8 15.0 through `main` on 2026-12-04).
+`Isolate::TerminateExecution` from another thread never stopped a TurboFan-compiled loop such as
+
+```js
+for (let i = 0; i !== limit; i++) { x = new Array(64).fill(1); }   // limit = -1
+```
+
+while the same loop without `fill`, or with `a.push({...})`, stopped at once; `--no-turbofan` and
+`--jitless` avoided it, `--no-maglev` and `--no-turbo-inline-array-builtins` did not. In the
+Deno fork that means `worker.terminate()`, and the memory and time limits that rest on it, cannot
+stop such a worker. Turboshaft's optimized graph of the loop (dumped with `--trace-turbo-graph`
+from runtimes on V8 14.6 and 15.6 alike) shows the back-edge `JSStackCheck[loop]` present after
+`MachineLowering` and gone after `LoopUnrolling`; the final code has no interrupt check at all in
+the loop, only the function-entry one.
+
+**The cause** is not `fill` but `new Array(64)`. `JSCreateLowering` inlines a constant-length
+array allocation and, above `kElementLoopUnrollLimit` (16 elements,
+`src/compiler/js-create-lowering.cc:50`), initializes the elements with a counted loop. That inner
+loop has 64 iterations and no stack check of its own. `LoopUnrollingAnalyzer::DetectUnrollableLoops`
+(`src/compiler/turboshaft/loop-unrolling-reducer.cc:41`) records every loop with fewer than
+`kMaxIterForStackCheckRemoval` (5000) iterations by its header's block id, and
+`LoopStackCheckElisionReducer` (`loop-unrolling-reducer.h:315-337`) arms itself in `Bind()` when it
+binds such a header and removes the *next* `kLoop` stack check it visits, assuming every loop has
+one. The inner loop has none, so the flag stayed armed and the next loop stack check in graph order,
+the enclosing JS loop's back-edge check, was removed. The loop is then the only code on the thread
+and nothing ever reads `StackGuard`'s interrupt request. The reducer also runs in
+`LoadEliminationPhase` with the same set. `fill` only matters because its C++ builtin call keeps the
+array from being escape-analyzed away (a small array, up to 16 elements, is initialized with
+unrolled stores and unaffected). V8 `main` has no fix: the reducer's last change is a 2026-11-20
+clang-format commit.
+
+**The patch** records the stack checks themselves instead of their loops: `RecordStackChecksToRemove`
+walks the blocks, and for a block whose innermost loop (the block itself when it is a header, else
+`LoopFinder::GetLoopHeader`) has a small iteration count, inserts the `OpIndex` ids of its `kLoop`
+`JSStackCheck` / `WasmStackCheck` operations. `LoopStackCheckElisionReducer` removes exactly those
+(no `Bind` state), in both phases, and `LoopUnrollingReducer::PartiallyUnrollLoop` no longer looks
+the header up to decide about the last unrolled iteration's check (the elision reducer, outer in the
+same stack, already removes a recorded one from every copy). `Graph::stack_checks_to_remove()` holds
+operation ids, documented as such. Behaviour for loops that do have their own stack check is
+unchanged; a loop whose stack check was wrongly removed keeps one byte load and compare per
+iteration, which is what V8 intends. Tests: the existing `LoopUnrollingAnalyzer*` unittests now
+assert on the stack check's op id, two new ones cover a small loop nested in a loop of unknown count
+(with and without its own stack check), and
+`test/mjsunit/regress/regress-loop-stack-check-elision-nested-loop.js` terminates a d8 worker
+running the optimized loop (it times out without the fix). Here,
+`terminate_execution_optimized_array_fill_loop` in `tests/test_api.rs` runs the isolate on its own
+thread, forces TurboFan with natives syntax (and asserts `kTurboFanned`), requests termination
+after 200 ms and fails after 5 s instead of hanging.
+
+The series applies in order to a clean checkout of `db963f4202` (`git apply --check`, 5 patches, 9
+files). Not built here: the release workflow builds and runs the test suite.
+
 ## `v158.0.0-denext.1`: V8 15.8.62.91 (Chrome Stable 158)
 
 Branch `v8-15.8-denext`, cut from upstream rusty_v8 **`v158.0.0`** (V8 15.8.62.23 on denoland/v8
