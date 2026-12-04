@@ -3,15 +3,18 @@
 This fork builds rusty_v8 for the Brainwires Deno fork (denext's runtime). It exists to ship V8
 security fixes that upstream rusty_v8 has not released yet. It is not published to crates.io.
 
-## `v158.0.0-denext.1`: V8 15.8.62.84 (Chrome Stable 158)
+## `v158.0.0-denext.1`: V8 15.8.62.91 (Chrome Stable 158)
 
 Branch `v8-15.8-denext`, cut from upstream rusty_v8 **`v158.0.0`** (V8 15.8.62.23 on denoland/v8
-`15.8-lkgr-denoland`), with the 15.6 line's patches ported onto it. V8 is the V8 of Chrome
-**Stable 158.0.8127.107**: commit `87d7094b57`, tag **15.8.62.84** on `branch-heads/15.8`.
+`15.8-lkgr-denoland`), with the 15.6 line's patches ported onto it. V8 is the head of
+`branch-heads/15.8`: tag **15.8.62.91** (`db963f4202`), the V8 of Chrome **Stable 158.0.8127.107**
+(15.8.62.84, `87d7094b57`) plus six [M158] merges: the OSR deoptimization-mark recheck, two heap
+fixes (ThinStrings in EvacuateShortcutCandidate, LiveObjectRange size reads), the debugger-statement
+break fix, the RO-reference coalescing revert, and no error messages built on termination.
 
 | | `v156.0.0-denext.7` | upstream `v158.0.0` | this line |
 |---|---|---|---|
-| V8 | 15.6.75.97 | 15.8.62.23 | **15.8.62.84** (`87d7094b57`) |
+| V8 | 15.6.75.97 | 15.8.62.23 | **15.8.62.91** (`db963f4202`) |
 | `v8` submodule | Chromium at the release commit | denoland/v8 `297f7771e1` | chromium.googlesource.com/v8/v8 at the tag |
 | `build` submodule | Chromium at 15.6's DEPS pin | denoland/chromium_build `900eab7eb9` (`20261107`) | chromium.googlesource.com/chromium/src/build at 15.8's DEPS pin (`0c1bea50d7`) |
 | embedder patches | `denext/patches`, 4 + 8 | commits of those two repositories, 4 + 11 | `denext/patches`, 4 + 11 |
@@ -23,7 +26,7 @@ next patch-level release moves the `v8` submodule along the branch as on the 15.
 ### Source
 
 - **The patches** are denoland's 15.8 series, re-exported: the 4 V8 commits of
-  `15.8-lkgr-denoland` above 15.8.62.88, cherry-picked onto 15.8.62.84 without conflicts, and the
+  `15.8-lkgr-denoland` above 15.8.62.88, cherry-picked onto 15.8.62.91 without conflicts, and the
   11 commits of denoland/chromium_build `20261107` above `0c1bea50d7`.
   - V8: "Remove googletest visibility workaround in BUILD.gn", "Fix crash on Apple Silicon when
     mprotect() fails expectedly" and "Apply V8_TLS_USED_IN_LIBRARY define to V8 internal_config"
@@ -34,8 +37,8 @@ next patch-level release moves the `v8` submodule along the branch as on the 15.
     TARGET check in rust/run_bindgen.py" matches the hand port), plus "Add LICENSE", "Make
     LICENSE detectable as BSD-3-Clause" and "Keep Windows SDK 10.0.26100 for GitHub runners".
 - **The other submodules** stay at `v158.0.0`'s pins: V8's `DEPS` is identical at 15.8.62.23 and
-  15.8.62.84, and `v158.0.0` follows it.
-- **The public headers** differ between 15.8.62.23 and 15.8.62.84 only by a comment on
+  15.8.62.91, and `v158.0.0` follows it.
+- **The public headers** differ between 15.8.62.23 and 15.8.62.91 only by a comment on
   `Function::NewInstanceWithSideEffectType` and `include/v8-version.h`, so `v158.0.0`'s binding
   applies as it is.
 
@@ -121,7 +124,7 @@ Upstream's changes between `v152.2.0` (the 15.6 line's base) and `v158.0.0`:
 
 ### Merges after 15.8.62.23
 
-The `[M158]` merges between upstream's V8 (15.8.62.23) and this one (15.8.62.84), 65 in all:
+The `[M158]` merges between upstream's V8 (15.8.62.23) and this one (15.8.62.91), 65 in all:
 
 - `be73e5f0eaa` [M158] [turbofan] Fix self-referential DeadValue in EscapeAnalysisReducer (crbug 579278668, 582593570).
 - `4d437ba307a` [M158] [interpreter] Only track eval ScopeInfos within closure scope (crbug 577453560, 582139650).
