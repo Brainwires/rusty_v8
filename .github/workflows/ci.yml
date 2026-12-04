@@ -3,7 +3,10 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ["**"]
+    # denext: our release tags (v<crate>-denext.<n>) are built and tested by
+    # release-denext.yml before they exist; a tag pushed with a personal token
+    # (a hand-published release) would otherwise start this full source build.
+    tags: ["**", "!v*-denext.*"]
   pull_request:
     branches: [main]
     types: [labeled, opened, synchronize, reopened]
