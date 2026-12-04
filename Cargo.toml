@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "v8"
-version = "156.0.0+denext.7"
+version = "158.0.0+denext.1"
 authors = ["the Deno authors"]
 build = "build.rs"
 exclude = [
@@ -111,6 +111,7 @@ repository = "https://github.com/denoland/rusty_v8"
 default = ["use_custom_libcxx"]
 simdutf = []
 use_custom_libcxx = []
+v8_enable_multi_cage = ["v8_enable_pointer_compression"]
 v8_enable_pointer_compression = []
 v8_enable_sandbox = ["v8_enable_pointer_compression"]
 v8_enable_v8_checks = []
@@ -178,6 +179,18 @@ path = "tests/test_custom_platform.rs"
 [[test]]
 name = "test_external_deserialize"
 path = "tests/test_external_deserialize.rs"
+
+[[test]]
+name = "test_isolate_address_reuse"
+path = "tests/test_isolate_address_reuse.rs"
+
+[[test]]
+name = "test_isolate_group_uninitialized"
+path = "tests/test_isolate_group_uninitialized.rs"
+
+[[test]]
+name = "test_isolate_scope_owner"
+path = "tests/test_isolate_scope_owner.rs"
 
 [[test]]
 name = "test_platform_atomics_pump_message_loop"
