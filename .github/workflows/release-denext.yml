@@ -507,19 +507,26 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          parent=()
-          if git fetch -q --depth=1 origin refs/heads/crate:refs/remotes/origin/crate 2>/dev/null; then
-            parent=(-p refs/remotes/origin/crate)
-          fi
           export GIT_INDEX_FILE="$RUNNER_TEMP/crate.index"
           rm -f "$GIT_INDEX_FILE"
           git --work-tree="$PKG_DIR" add -A --force .
           tree=$(git write-tree)
           v8=$(git -C v8 rev-parse HEAD)
-          commit=$(printf 'crate: v8 %s (%s)\n\ncargo package output of %s (V8 submodule %s).\n' \
-            "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)" "$TAG" "$GITHUB_SHA" "$v8" |
-            git commit-tree "$tree" "${parent[@]}")
-          git push origin "$commit:refs/heads/crate"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          # Release runs of different lines (one concurrency group per tag) can
+          # push here at the same moment: re-read the branch and retry, so the
+          # commit is always a fast-forward on its newest head.
+          for attempt in 1 2 3 4 5 6; do
+            parent=()
+            if git fetch -q --depth=1 origin +refs/heads/crate:refs/remotes/origin/crate 2>/dev/null; then
+              parent=(-p refs/remotes/origin/crate)
+            fi
+            commit=$(printf 'crate: v8 %s (%s)\n\ncargo package output of %s (V8 submodule %s).\n' \
+              "$version" "$TAG" "$GITHUB_SHA" "$v8" | git commit-tree "$tree" "${parent[@]}")
+            if git push origin "$commit:refs/heads/crate"; then break; fi
+            [ "$attempt" = 6 ] && { echo "::error::could not push the crate branch"; exit 1; }
+            sleep $((attempt * 10))
+          done
           echo "commit=$commit" >>"$GITHUB_OUTPUT"
           v8_version=$(sed -n 's/^#define V8_\(MAJOR_VERSION\|MINOR_VERSION\|BUILD_NUMBER\|PATCH_LEVEL\) *\([0-9]*\)$/\2/p' v8/include/v8-version.h | paste -sd. -)
           case "$v8_version" in
