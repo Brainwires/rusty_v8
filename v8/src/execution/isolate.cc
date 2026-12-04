@@ -2804,15 +2804,19 @@ Tagged<Object> Isolate::Throw(Tagged<Object> raw_exception,
 
   // Determine whether a message needs to be created for the given exception
   // depending on the following criteria:
-  // 1) External v8::TryCatch missing: Always create a message because any
+  // 1) Uncatchable termination exceptions: No message is ever reported or
+  //    propagated to v8::TryCatch, so skip message creation (and stack
+  //    walking).
+  // 2) External v8::TryCatch missing: Always create a message because any
   //    JavaScript handler for a finally-block might re-throw to top-level.
-  // 2) External v8::TryCatch exists: Only create a message if the handler
+  // 3) External v8::TryCatch exists: Only create a message if the handler
   //    captures messages or is verbose (which reports despite the catch).
-  // 3) ReThrow from v8::TryCatch: The message from a previous throw still
+  // 4) ReThrow from v8::TryCatch: The message from a previous throw still
   //    exists and we preserve it instead of creating a new message.
-  bool requires_message = try_catch_handler() == nullptr ||
-                          try_catch_handler()->IsVerbose() ||
-                          try_catch_handler()->capture_message();
+  bool requires_message =
+      is_catchable_by_javascript(*exception) &&
+      (try_catch_handler() == nullptr || try_catch_handler()->IsVerbose() ||
+       try_catch_handler()->capture_message());
   bool rethrowing_message = thread_local_top()->rethrowing_message_;
 
   thread_local_top()->rethrowing_message_ = false;
@@ -4403,13 +4407,16 @@ DirectHandle<NativeContext> Isolate::GetIncumbentContextSlow() {
   // 1st candidate: most-recently-entered author function's context
   // if it's newer than the last Context::BackupIncumbentScope entry.
   //
-  // NOTE: This code assumes that the stack grows downward.
+  // NOTE: This code assumes that the stack grows downward. Compare against
+  // fp() rather than sp(), because sp() is kNullAddress on reconstructed
+  // Fast C API caller frames whereas fp() is valid and BackupIncumbentScope
+  // always resides outside JS frames.
   Address top_backup_incumbent =
       top_backup_incumbent_scope()
           ? top_backup_incumbent_scope()->JSStackComparableAddressPrivate()
           : 0;
   if (!it.done() &&
-      (!top_backup_incumbent || it.frame()->sp() < top_backup_incumbent)) {
+      (!top_backup_incumbent || it.frame()->fp() < top_backup_incumbent)) {
     Tagged<Context> context = Cast<Context>(it.frame()->context());
     // If the topmost_script_having_context is set then it must be correct.
     if (DEBUG_BOOL && !topmost_script_having_context().is_null()) {
@@ -8737,6 +8744,16 @@ void Isolate::PrintNumberStringCacheStats(const char* comment,
            v8_flags.double_string_cache_size.value());
   }
   PrintF("\n");
+}
+
+void Isolate::MarkContextSlotNotAssignedIsUnreliable() {
+  if (is_context_slot_not_assigned_unreliable()) return;
+  context_slot_not_assigned_is_unreliable_.store(true,
+                                                 std::memory_order_relaxed);
+  // Abort any in-flight concurrent compilations that may have relied on
+  // kNotAssigned and deoptimize existing optimized code.
+  AbortConcurrentOptimization(BlockingBehavior::kBlock);
+  Deoptimizer::DeoptimizeAll(this);
 }
 
 }  // namespace internal
