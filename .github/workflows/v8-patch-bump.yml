@@ -1,0 +1,98 @@
+# Brainwires denext patch bump of V8 (see DENEXT.md).
+#
+# Dispatch only; never scheduled. Dispatched on a line branch (v8-<x.y>-denext),
+# it moves that branch's `v8` submodule to a newer tag on the V8 branch it is
+# on (`branch-heads/<major>.<minor>` of chromium.googlesource.com/v8/v8): the
+# `v8_tag` input, or by default the branch's newest tag. It exits cleanly when
+# the pin already is that tag. The other submodules move only where the new
+# V8 DEPS moves their pins; the denext/patches/v8 and denext/patches/build
+# series must still apply. It bumps the crate's `+denext.<n>`,
+# release-denext.yml's default tag and the README, writes the release notes
+# and a DENEXT.md section listing the merges, and opens a pull request into
+# the line branch. tools/denext_patch_bump.py does the work (upstream's
+# tools/auto_update_v8.ts, pointed at our line); a major/minor move is done by
+# hand. The release follows the merge: dispatch release-denext.yml with the
+# new tag.
+#
+# The deno fork's engine staleness gate fails a runtime tag once a newer tag
+# than the pin has been on the branch for more than 14 days; the log and the
+# pull request say how long it has been.
+#
+# A pull request opened with the workflow token starts no workflow run, and
+# the repository setting "Allow GitHub Actions to create and approve pull
+# requests" must be on for `gh pr create` to work.
+
+name: v8-patch-bump
+
+on:
+  workflow_dispatch:
+    inputs:
+      v8_tag:
+        description: V8 tag to move to (x.y.z.w on the pinned branch; empty = the branch's newest tag)
+        default: ''
+        required: false
+        type: string
+      dry_run:
+        description: Print the bump only (no branch, no pull request)
+        default: false
+        required: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v8-patch-bump-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: patch bump
+    if: github.repository == 'Brainwires/rusty_v8'
+    # The self-hosted Linux runner RUNNER_LINUX_X64 names (a label or a JSON
+    # array), else ubuntu-22.04.
+    runs-on: ${{ fromJSON(startsWith(vars.RUNNER_LINUX_X64, '[') && vars.RUNNER_LINUX_X64 || format('"{0}"', vars.RUNNER_LINUX_X64 || 'ubuntu-22.04')) }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Line branch
+        env:
+          BASE: ${{ github.ref_name }}
+          V8_TAG: ${{ inputs.v8_tag }}
+        run: |
+          set -euo pipefail
+          case "$BASE" in
+            v8-*-denext) ;;
+            *) echo "::error::dispatch on a line branch (v8-<x.y>-denext), not $BASE"; exit 1 ;;
+          esac
+          if [ -n "$V8_TAG" ] && ! [[ "$V8_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::v8_tag must be x.y.z.w, not $V8_TAG"; exit 1
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # The submodules are not cloned: the script fetches what it needs
+          # into scratch repositories and moves the gitlinks in the index.
+          submodules: false
+          # The bump branch is pushed with the workflow token.
+          persist-credentials: true
+
+      - name: Unit tests of the bump script
+        run: python3 -I tools/denext_patch_bump_test.py
+
+      - name: Bump
+        env:
+          BASE: ${{ github.ref_name }}
+          V8_TAG: ${{ inputs.v8_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=(--base "$BASE")
+          if [ -n "$V8_TAG" ]; then args+=(--tag "$V8_TAG"); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          python3 -I tools/denext_patch_bump.py "${args[@]}" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
