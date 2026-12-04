@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Bartek=20Iwa=C5=84czuk?= <bartek@deno.com>
 Date: Mon, 13 Jul 2026 23:06:07 +0200
-Subject: [PATCH 6/8] Add musl libc target support
+Subject: [PATCH 06/11] Add musl libc target support
 
 Adds a target-scoped `use_musl` GN arg that builds the target (C/C++ and
 Rust) against musl libc while keeping host build tools on glibc:
@@ -12,6 +12,8 @@ Rust) against musl libc while keeping host build tools on glibc:
 - config/sysroot.gni: apply the musl target_sysroot only for the musl target
 - config/c++/BUILD.gn: musl libc++ rune-table + locale defines
 - toolchain/linux/BUILD.gn: clang_x64_glibc host toolchain for build tools
+
+(cherry picked from commit f62391adc342ebe012fc23ab46dea9af46fcdb1f)
 ---
  config/c++/BUILD.gn           | 14 ++++++++++++++
  config/rust.gni               |  9 +++++++++
@@ -22,7 +24,7 @@ Rust) against musl libc while keeping host build tools on glibc:
  6 files changed, 43 insertions(+), 1 deletion(-)
 
 diff --git a/config/c++/BUILD.gn b/config/c++/BUILD.gn
-index 8975d68..61025db 100644
+index 8975d683f..61025dbfa 100644
 --- a/config/c++/BUILD.gn
 +++ b/config/c++/BUILD.gn
 @@ -1,4 +1,5 @@
@@ -52,10 +54,10 @@ index 8975d68..61025db 100644
    # buildtools/third_party/libc++/__config_site. This config only has defines
    # that vary depending on gn args, and non-define flags.
 diff --git a/config/rust.gni b/config/rust.gni
-index 146007f..84c774b 100644
+index 086239e74..5da15e3db 100644
 --- a/config/rust.gni
 +++ b/config/rust.gni
-@@ -344,6 +344,15 @@ if (is_linux || is_chromeos) {
+@@ -372,6 +372,15 @@ if (is_linux || is_chromeos) {
    }
  }
  
@@ -72,7 +74,7 @@ index 146007f..84c774b 100644
    assert(rust_abi_target != "")
  
 diff --git a/config/sysroot.gni b/config/sysroot.gni
-index e7aaa18..cbbd3da 100644
+index e7aaa1847..cbbd3dab6 100644
 --- a/config/sysroot.gni
 +++ b/config/sysroot.gni
 @@ -6,6 +6,7 @@
@@ -94,7 +96,7 @@ index e7aaa18..cbbd3da 100644
    } else if (is_android) {
      import("//build/config/android/config.gni")
 diff --git a/rust/known-target-triples.txt b/rust/known-target-triples.txt
-index fc4780b..4a21c8a 100644
+index fc4780bf6..4a21c8ad4 100644
 --- a/rust/known-target-triples.txt
 +++ b/rust/known-target-triples.txt
 @@ -43,3 +43,5 @@ x86_64-unknown-fuchsia
@@ -104,7 +106,7 @@ index fc4780b..4a21c8a 100644
 +x86_64-unknown-linux-musl
 +aarch64-unknown-linux-musl
 diff --git a/toolchain/linux/BUILD.gn b/toolchain/linux/BUILD.gn
-index fa3d1ba..3dbdf94 100644
+index fa3d1ba0c..3dbdf9460 100644
 --- a/toolchain/linux/BUILD.gn
 +++ b/toolchain/linux/BUILD.gn
 @@ -114,6 +114,16 @@ clang_toolchain("clang_x64") {
@@ -125,7 +127,7 @@ index fa3d1ba..3dbdf94 100644
    clang_toolchain(target_name) {
      toolchain_args = {
 diff --git a/toolchain/toolchain.gni b/toolchain/toolchain.gni
-index 9aafac8..cb2535c 100644
+index 9aafac89f..cb2535cc7 100644
 --- a/toolchain/toolchain.gni
 +++ b/toolchain/toolchain.gni
 @@ -28,6 +28,11 @@ declare_args() {

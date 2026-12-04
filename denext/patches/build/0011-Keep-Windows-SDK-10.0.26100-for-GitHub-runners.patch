@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Divy Srivastava <divy@cloudflare.com>
+Date: Sat, 7 Nov 2026 11:58:56 +0530
+Subject: [PATCH 11/11] Keep Windows SDK 10.0.26100 for GitHub runners
+
+Chromium moved to SDK 10.0.28000, which the GitHub Windows runners
+don't have. This reverts the SDK version pins and NTDDI_VERSION from
+that change (06f91b7a8), so the build uses the SDK the runners have.
+---
+ config/win/BUILD.gn              | 2 +-
+ toolchain/win/setup_toolchain.py | 2 +-
+ vs_toolchain.py                  | 2 +-
+ 3 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/config/win/BUILD.gn b/config/win/BUILD.gn
+index 557b37105..60db45d32 100644
+--- a/config/win/BUILD.gn
++++ b/config/win/BUILD.gn
+@@ -306,7 +306,7 @@ config("runtime_library") {
+ # manually override this config for their compiles.
+ config("winver") {
+   defines = [
+-    "NTDDI_VERSION=NTDDI_WIN11_BR",
++    "NTDDI_VERSION=NTDDI_WIN11_GE",  # rusty_v8: SDK 10.0.26100
+ 
+     # We can't say `=_WIN32_WINNT_WIN10` here because some files do
+     # `#if WINVER < 0x0600` without including windows.h before,
+diff --git a/toolchain/win/setup_toolchain.py b/toolchain/win/setup_toolchain.py
+index 34be00a45..8a7530855 100644
+--- a/toolchain/win/setup_toolchain.py
++++ b/toolchain/win/setup_toolchain.py
+@@ -21,7 +21,7 @@ import action_helpers
+ import gn_helpers
+ 
+ SCRIPT_DIR = os.path.dirname(__file__)
+-SDK_VERSION = '10.0.28000.0'
++SDK_VERSION = '10.0.26100.0'  # rusty_v8: SDK on GitHub's Windows runners
+ MSVC_DIR = re.compile('^.*/VC/Tools/MSVC/[^/]+/include$')
+ WINDOWS_KITS_DIR = re.compile(r'^(.*/Windows Kits/\d+/Include/[^/]+)/.*')
+ 
+diff --git a/vs_toolchain.py b/vs_toolchain.py
+index 869b76492..9f7b10cc4 100755
+--- a/vs_toolchain.py
++++ b/vs_toolchain.py
+@@ -60,7 +60,7 @@ from gn_helpers import ToGNString
+ #   Make sure any version numbers in the documentation match the code.
+ #
+ TOOLCHAIN_HASH = '3bfcb536c8'
+-SDK_VERSION = '10.0.28000.0'
++SDK_VERSION = '10.0.26100.0'  # rusty_v8: SDK on GitHub's Windows runners
+ 
+ # Visual Studio versions are listed in descending order of priority.
+ # The first version is assumed by this script to be the one that is packaged,

@@ -1178,22 +1178,26 @@ class Graph {
 
   template <class Op>
   void IncrementInputUses(const Op& op) {
+    static_assert(!std::is_same_v<Op, Operation>);
+    // MakeTupleOp is a synthetic meta-operation used only to bundle
+    // multi-output projections during graph building; it does not represent a
+    // real dataflow use.
+    if (std::is_same_v<Op, MakeTupleOp>) return;
+
     for (OpIndex input : op.inputs()) {
-      // Tuples should never be used as input, except in other tuples (which is
-      // used for instance in Int64Lowering::LowerCall).
-      DCHECK_IMPLIES(Get(input).Is<MakeTupleOp>(),
-                     op.template Is<MakeTupleOp>());
+      // Tuples should never be used as input (except inside other tuples, which
+      // returned early above).
+      DCHECK(!Get(input).Is<MakeTupleOp>());
       Get(input).saturated_use_count.Incr();
     }
   }
 
-  template <class Op>
-  void DecrementInputUses(const Op& op) {
+  void DecrementInputUses(const Operation& op) {
+    // Avoid underflow since synthetic MakeTupleOp inputs are not use-counted.
+    if (V8_UNLIKELY(op.Is<MakeTupleOp>())) return;
+
     for (OpIndex input : op.inputs()) {
-      // Tuples should never be used as input, except in other tuples (which is
-      // used for instance in Int64Lowering::LowerCall).
-      DCHECK_IMPLIES(Get(input).Is<MakeTupleOp>(),
-                     op.template Is<MakeTupleOp>());
+      DCHECK(!Get(input).Is<MakeTupleOp>());
       Get(input).saturated_use_count.Decr();
     }
   }
@@ -1277,8 +1281,10 @@ class Graph {
 
   LoopUnrollingAnalyzer* loop_unrolling_analyzer_ = nullptr;
 
-  // {stack_checks_to_remove_} contains the BlockIndex of loop headers whose
-  // stack checks should be removed.
+  // {stack_checks_to_remove_} contains the OpIndex ids of the loop stack
+  // checks (JSStackCheck / WasmStackCheck of kind kLoop) that should be
+  // removed: those of loops with a small, statically known number of
+  // iterations (see LoopUnrollingAnalyzer::RecordStackChecksToRemove).
   // TODO(dmercadier): using the Zone for a resizable structure is not great
   // (because it tends to waste memory), but using a newed/malloced structure in
   // the Graph means that we have to remember to delete/free it, which isn't

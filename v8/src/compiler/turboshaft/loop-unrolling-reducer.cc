@@ -37,9 +37,47 @@ void LoopUnrollingAnalyzer::DetectUnrollableLoops() {
     if (ShouldFullyUnrollLoop(start) || ShouldPartiallyUnrollLoop(start)) {
       can_unroll_at_least_one_loop_ = true;
     }
+  }
 
-    if (iter_count.IsSmallerThan(kMaxIterForStackCheckRemoval)) {
-      stack_checks_to_remove_.insert(start->index().id());
+  RecordStackChecksToRemove();
+}
+
+// Records the loop stack checks (JSStackCheck / WasmStackCheck of kind kLoop)
+// of the loops with fewer than {kMaxIterForStackCheckRemoval} iterations, so
+// that the LoopStackCheckElisionReducer can remove them.
+//
+// Only a loop's own stack checks are recorded: those in the blocks whose
+// innermost enclosing loop is that loop. A loop with a small number of
+// iterations does not necessarily have a stack check (the loop that
+// initializes the elements of an inlined `new Array(n)` allocation has none),
+// and the stack check of an enclosing loop with an unknown number of
+// iterations is not removable: it is what lets that loop handle interrupts
+// (termination requests in particular).
+void LoopUnrollingAnalyzer::RecordStackChecksToRemove() {
+  for (const Block& block : input_graph_->blocks()) {
+    // A loop header belongs to its own loop; LoopFinder::GetLoopHeader maps it
+    // to the enclosing loop instead.
+    const Block* header =
+        block.IsLoop() ? &block : loop_finder_.GetLoopHeader(&block);
+    if (header == nullptr) continue;
+    if (!GetIterationCount(header).IsSmallerThan(
+            kMaxIterForStackCheckRemoval)) {
+      continue;
+    }
+    for (const Operation& op : input_graph_->operations(block)) {
+      if (const JSStackCheckOp* check = op.TryCast<JSStackCheckOp>()) {
+        if (check->kind != JSStackCheckOp::Kind::kLoop) continue;
+#if V8_ENABLE_WEBASSEMBLY
+      } else if (const WasmStackCheckOp* check =
+                     op.TryCast<WasmStackCheckOp>()) {
+        if (check->kind != WasmStackCheckOp::Kind::kLoop) continue;
+#endif
+      } else {
+        continue;
+      }
+      TRACE("LoopUnrollingAnalyzer: removing stack check "
+            << input_graph_->Index(op) << " of loop at " << header->index());
+      stack_checks_to_remove_.insert(input_graph_->Index(op).id());
     }
   }
 }

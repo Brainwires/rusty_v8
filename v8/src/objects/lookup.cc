@@ -80,6 +80,7 @@ void LookupIterator::Next() {
   DCHECK_NE(JSPROXY, state_);
   DCHECK_NE(TRANSITION, state_);
   DCHECK_NE(NOT_FOUND, state_);
+  DCHECK_NE(STRING_LOOKUP_START_OBJECT, state_);
   DisallowGarbageCollection no_gc;
   has_property_ = false;
 
@@ -90,6 +91,8 @@ void LookupIterator::Next() {
     state_ = IsElement() ? LookupInSpecialHolder<true>(map, holder)
                          : LookupInSpecialHolder<false>(map, holder);
     if (IsFound()) return;
+  } else {
+    state_ = NOT_FOUND;
   }
 
   IsElement() ? NextInternal<true>(map, holder)
@@ -99,6 +102,7 @@ void LookupIterator::Next() {
 template <bool is_element>
 void LookupIterator::NextInternal(Tagged<Map> orig_map,
                                   Tagged<JSReceiver> holder) {
+  CHECK_EQ(NOT_FOUND, state_);
   Tagged<Map> map = orig_map;
   do {
     Tagged<JSReceiver> maybe_holder = NextHolder(map);
@@ -481,12 +485,6 @@ void LookupIterator::PrepareForDataProperty(DirectHandle<Object> value) {
     // Check that current value matches new value otherwise we should make
     // the property mutable.
     if (holder->HasFastProperties()) {
-      if (property_details_.representation().IsDouble() && IsNumber(*value)) {
-        double v = Object::NumberValue(*value);
-        if (std::isnan(v)) {
-          value = isolate_->factory()->nan_value();
-        }
-      }
       if (!CanStayConst(*value)) new_constness = PropertyConstness::kMutable;
     } else if (V8_DICT_PROPERTY_CONST_TRACKING_BOOL) {
       if (!DictCanStayConst(*value)) {
@@ -902,8 +900,7 @@ Maybe<bool> LookupIterator::TransitionToAccessorProperty(
   }
 
   DirectHandle<AccessorPair> pair;
-  if (state() == ACCESSOR && IsAccessorPair(*GetAccessors())) {
-    pair = Cast<AccessorPair>(GetAccessors());
+  if (state() == ACCESSOR && TryCast<AccessorPair>(GetAccessors(), &pair)) {
     // If the component and attributes are identical, nothing has to be done.
     if (pair->Equals(*getter, *setter)) {
       if (property_details().attributes() == attributes) {
@@ -1061,13 +1058,12 @@ bool LookupIterator::CanStayConst(Tagged<Object> value) const {
       FieldIndex::ForDetails(holder->map(), property_details_);
   if (property_details_.representation().IsDouble()) {
     if (!IsNumber(value)) return false;
-    // Attempt to store HeapNumber with the hole NaN pattern should have
-    // already generalized field constness to kMutable.
-    DCHECK_IMPLIES(!IsSmi(value), !Cast<HeapNumber>(value)->is_the_hole());
     Tagged<Object> current_value = holder->RawFastPropertyAt(field_index);
+    // Only allow initializing stores to uninitialized heap numbers
+    // to stay constant.
+    if (IsUninitializedHeapNumber(current_value)) return true;
     DCHECK(IsHeapNumber(current_value));
-    // Only allow initializing stores to double to stay constant.
-    return Cast<HeapNumber>(current_value)->is_the_hole();
+    return false;
   }
 
   Tagged<Object> current_value = holder->RawFastPropertyAt(field_index);
@@ -1199,12 +1195,6 @@ void LookupIterator::WriteDataValue(DirectHandle<Object> value,
   } else if (holder->HasFastProperties()) {
     DCHECK(IsJSObject(*holder));
     if (property_details_.location() == PropertyLocation::kField) {
-      if (property_details_.representation().IsDouble() && IsNumber(*value)) {
-        double v = Object::NumberValue(*value);
-        if (std::isnan(v)) {
-          value = isolate_->factory()->nan_value();
-        }
-      }
       // Check that in case of VariableMode::kConst field the existing value is
       // equal to |value|.
       DCHECK_IMPLIES(!initializing_store && property_details_.constness() ==
@@ -1387,7 +1377,7 @@ LookupIterator::State LookupIterator::LookupInSpecialHolder(
         if (is_element || !name_->IsAnyPrivate()) return MODULE_NAMESPACE;
       }
 #if V8_ENABLE_WEBASSEMBLY
-      if (IsWasmObjectMap(map)) return WASM_OBJECT;
+      if (IsAnyWasmObjectMap(map)) return WASM_OBJECT;
 #endif  // V8_ENABLE_WEBASSEMBLY
       if (map->is_access_check_needed()) {
         if (is_element || !name_->IsPrivateInternal()) return ACCESS_CHECK;
@@ -1562,7 +1552,7 @@ bool LookupIterator::LookupCachedProperty(
   }
 
   DCHECK_EQ(state(), LookupIterator::ACCESSOR);
-  DCHECK(IsAccessorPair(*GetAccessors()));
+  DCHECK(IsAccessorPair(*accessor_pair));
 
   Tagged<Object> getter = accessor_pair->getter();
   std::optional<Tagged<Name>> maybe_name =

@@ -285,6 +285,7 @@ class V8_EXPORT_PRIVATE LoopUnrollingAnalyzer {
 
  private:
   void DetectUnrollableLoops();
+  void RecordStackChecksToRemove();
   IterationCount GetLoopIterationCount(const LoopFinder::LoopInfo& info) const;
 
   Graph* input_graph_;
@@ -301,58 +302,51 @@ class V8_EXPORT_PRIVATE LoopUnrollingAnalyzer {
                : kJSMaxLoopSizeForPartialUnrolling;
   bool can_unroll_at_least_one_loop_ = false;
 
+  // The OpIndex ids of the loop stack checks that can be removed, see
+  // Graph::stack_checks_to_remove().
   ZoneAbslFlatHashSet<uint32_t>& stack_checks_to_remove_;
 };
 
 template <class Next>
 class LoopPeelingReducer;
 
+// Removes the loop stack checks (JSStackCheck / WasmStackCheck of kind kLoop)
+// that the LoopUnrollingAnalyzer recorded in `stack_checks_to_remove()`: the
+// stack checks of loops with a small, statically known number of iterations.
+//
+// The set holds the stack checks themselves (their OpIndex in the input
+// graph), not the loops: a loop whose stack checks are removable does not
+// necessarily have one (the loop that initializes the elements of an inlined
+// array allocation has none, for instance), and the stack check of the
+// enclosing loop must then stay, or else that loop never handles an interrupt
+// (a termination request, a GC request, ...).
 template <class Next>
 class LoopStackCheckElisionReducer : public Next {
  public:
   TURBOSHAFT_REDUCER_BOILERPLATE(LoopStackCheckElision)
 
-  void Bind(Block* new_block) {
-    Next::Bind(new_block);
-    if (!remove_stack_checks_) return;
-
-    if (new_block->IsLoop()) {
-      const Block* origin = new_block->OriginForBlockEnd();
-      if (origin) {
-        if (stack_checks_to_remove_.contains(origin->index().id())) {
-          skip_next_stack_check_ = true;
-        }
-      }
-    }
-  }
-
   V<None> REDUCE_INPUT_GRAPH(JSStackCheck)(V<None> ig_idx,
                                            const JSStackCheckOp& stack_check) {
-    if (skip_next_stack_check_ &&
-        stack_check.kind == JSStackCheckOp::Kind::kLoop) {
-      skip_next_stack_check_ = false;
-      return {};
-    }
+    if (ShouldRemove(ig_idx, stack_check.kind)) return {};
     return Next::ReduceInputGraphJSStackCheck(ig_idx, stack_check);
   }
 
 #if V8_ENABLE_WEBASSEMBLY
   V<None> REDUCE_INPUT_GRAPH(WasmStackCheck)(
-      V<Any> ig_idx, const WasmStackCheckOp& stack_check) {
-    if (skip_next_stack_check_ &&
-        stack_check.kind == WasmStackCheckOp::Kind::kLoop) {
-      skip_next_stack_check_ = false;
-      return V<None>::Invalid();
-    }
+      V<None> ig_idx, const WasmStackCheckOp& stack_check) {
+    if (ShouldRemove(ig_idx, stack_check.kind)) return V<None>::Invalid();
     return Next::ReduceInputGraphWasmStackCheck(ig_idx, stack_check);
   }
 #endif
 
  private:
-  bool skip_next_stack_check_ = false;
+  bool ShouldRemove(V<None> ig_idx, JSStackCheckOp::Kind kind) const {
+    return remove_stack_checks_ && kind == JSStackCheckOp::Kind::kLoop &&
+           stack_checks_to_remove_.contains(ig_idx.id());
+  }
 
   // The analysis should have ran before the CopyingPhase starts, and stored in
-  // `PipelineData::Get().stack_checks_to_remove()` the loops whose stack checks
+  // `PipelineData::Get().stack_checks_to_remove()` the stack checks that
   // should be removed.
   const ZoneAbslFlatHashSet<uint32_t>& stack_checks_to_remove_ =
       __ input_graph().stack_checks_to_remove();
@@ -448,7 +442,7 @@ class LoopUnrollingReducer : public Next {
   }
 
 #if V8_ENABLE_WEBASSEMBLY
-  V<None> REDUCE_INPUT_GRAPH(WasmStackCheck)(V<Any> ig_idx,
+  V<None> REDUCE_INPUT_GRAPH(WasmStackCheck)(V<None> ig_idx,
                                              const WasmStackCheckOp& check) {
     if (ShouldSkipOptimizationStep() || !skip_next_stack_check_) {
       return Next::ReduceInputGraphWasmStackCheck(ig_idx, check);
@@ -506,8 +500,6 @@ class LoopUnrollingReducer : public Next {
   // {unrolling_} is true if a loop is currently being unrolled.
   UnrollingStatus unrolling_ = UnrollingStatus::kNotUnrolling;
   bool skip_next_stack_check_ = false;
-  const ZoneAbslFlatHashSet<uint32_t>& stack_checks_to_remove_ =
-      __ input_graph().stack_checks_to_remove();
 
   const Block* current_loop_header_ = nullptr;
   JSHeapBroker* broker_ = __ data() -> broker();
@@ -552,14 +544,13 @@ bool LoopUnrollingReducer<Next>::PartiallyUnrollLoop(const Block* header) {
   // kUnrolling so that stack checks are skipped.
   unrolling_ = UnrollingStatus::kUnrolling;
   for (size_t i = 0; i < unroll_count - 1; i++) {
-    // We remove the stack check of all iterations but the last one.
+    // We remove the stack check of all iterations but the last one. (The
+    // LoopStackCheckElisionReducer, which runs before this reducer, removes
+    // the last one too when the loop has few enough iterations.)
     TRACE("> Emitting iteration " << i);
     bool is_last_iteration = i == unroll_count - 2;
-    bool skip_stack_check =
-        !is_last_iteration ||
-        stack_checks_to_remove_.contains(header->index().id());
     ScopedModification<bool> inner_skip_stack_checks(&skip_next_stack_check_,
-                                                     skip_stack_check);
+                                                     !is_last_iteration);
 
     __ CloneSubGraph(loop_body, /* keep_loop_kinds */ false);
     if (StopUnrollingIfUnreachable(output_graph_header)) {

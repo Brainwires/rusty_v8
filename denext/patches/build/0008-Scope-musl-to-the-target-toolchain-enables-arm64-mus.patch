@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Bartek=20Iwa=C5=84czuk?= <biwanczuk@gmail.com>
 Date: Wed, 15 Jul 2026 20:30:53 +0200
-Subject: [PATCH 8/8] Scope musl to the target toolchain (enables arm64 musl
+Subject: [PATCH 08/11] Scope musl to the target toolchain (enables arm64 musl
  cross builds) (#206)
 
 Tighten the use_musl guards from !toolchain_for_rust_host_build_tools to
@@ -10,6 +10,8 @@ toolchain. For cross builds (e.g. x64 host -> arm64 target) this keeps the x64
 host and snapshot toolchains (clang_x64_v8_arm64) on glibc automatically,
 without needing per-arch glibc toolchain variants. x86_64 musl is unchanged
 (its host is already the non-default clang_x64_glibc).
+
+(cherry picked from commit 2c779f961da7f5632d6836113112179e67938868)
 ---
  config/c++/BUILD.gn | 2 +-
  config/rust.gni     | 7 ++++---
@@ -17,7 +19,7 @@ without needing per-arch glibc toolchain variants. x86_64 musl is unchanged
  3 files changed, 6 insertions(+), 5 deletions(-)
 
 diff --git a/config/c++/BUILD.gn b/config/c++/BUILD.gn
-index 61025db..436f71f 100644
+index 61025dbfa..436f71f56 100644
 --- a/config/c++/BUILD.gn
 +++ b/config/c++/BUILD.gn
 @@ -23,7 +23,7 @@ config("runtime_library") {
@@ -30,10 +32,10 @@ index 61025db..436f71f 100644
        "_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE",
        "_LIBCPP_HAS_MUSL_LIBC",
 diff --git a/config/rust.gni b/config/rust.gni
-index 84c774b..8ba36c2 100644
+index 5da15e3db..4650bcc80 100644
 --- a/config/rust.gni
 +++ b/config/rust.gni
-@@ -346,10 +346,11 @@ if (is_linux || is_chromeos) {
+@@ -374,10 +374,11 @@ if (is_linux || is_chromeos) {
  
  # When targeting musl, rewrite the gnu triple to its musl counterpart
  # (x86_64-unknown-linux-gnu -> x86_64-unknown-linux-musl, etc.) so V8's
@@ -49,7 +51,7 @@ index 84c774b..8ba36c2 100644
  }
  
 diff --git a/config/sysroot.gni b/config/sysroot.gni
-index cbbd3da..b8d97a9 100644
+index cbbd3dab6..b8d97a932 100644
 --- a/config/sysroot.gni
 +++ b/config/sysroot.gni
 @@ -24,7 +24,7 @@ declare_args() {
