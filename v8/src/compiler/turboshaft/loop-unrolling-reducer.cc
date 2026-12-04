@@ -68,9 +68,9 @@ void LoopUnrollingAnalyzer::RecordStackChecksToRemove() {
       if (const JSStackCheckOp* check = op.TryCast<JSStackCheckOp>()) {
         if (check->kind != JSStackCheckOp::Kind::kLoop) continue;
 #if V8_ENABLE_WEBASSEMBLY
-      } else if (const WasmStackCheckOp* check =
+      } else if (const WasmStackCheckOp* wasm_check =
                      op.TryCast<WasmStackCheckOp>()) {
-        if (check->kind != WasmStackCheckOp::Kind::kLoop) continue;
+        if (wasm_check->kind != WasmStackCheckOp::Kind::kLoop) continue;
 #endif
       } else {
         continue;
