@@ -1025,26 +1025,45 @@ impl Isolate {
     crate::V8::assert_initialized();
     let (raw_create_params, create_param_allocations) = params.finalize();
     let has_embedder_cpp_heap = !raw_create_params.cpp_heap.is_null();
-    let image = crate::snapshot::read_only_heap_guard::image_of(
-      raw_create_params.snapshot_blob,
-    );
-    let cxx_isolate =
-      crate::snapshot::read_only_heap_guard::create_isolate(image, || {
-        match group {
-          // Calls the group-less V8 overload, which is itself defined as
-          // passing the default group, so this only saves materializing an
-          // `IsolateGroup` handle on the Rust side. Keeping it means
-          // `Isolate::new` reaches V8 by exactly the path it always has.
-          None => unsafe { v8__Isolate__New(&raw_create_params) },
-          Some(group) => unsafe {
-            v8__Isolate__NewInGroup(group, &raw_create_params)
-          },
-        }
-      });
+    let create = || match group {
+      // Calls the group-less V8 overload, which is itself defined as passing
+      // the default group, so this only saves materializing an `IsolateGroup`
+      // handle on the Rust side. Keeping it means `Isolate::new` reaches V8 by
+      // exactly the path it always has.
+      None => unsafe { v8__Isolate__New(&raw_create_params) },
+      Some(group) => unsafe {
+        v8__Isolate__NewInGroup(group, &raw_create_params)
+      },
+    };
+    let cxx_isolate = if Self::read_only_heap_guarded(group) {
+      let image = crate::snapshot::read_only_heap_guard::image_of(
+        raw_create_params.snapshot_blob,
+      );
+      crate::snapshot::read_only_heap_guard::create_isolate(image, create)
+    } else {
+      create()
+    };
     let mut isolate = unsafe { Isolate::from_raw_ptr(cxx_isolate) };
     isolate.initialize(create_param_allocations);
     isolate.get_annex_mut().has_embedder_cpp_heap = has_embedder_cpp_heap;
     cxx_isolate
+  }
+
+  /// denext: whether `snapshot::read_only_heap_guard` covers an isolate of
+  /// `group` (`None` is the default group). V8 keeps one read-only heap per
+  /// isolate group, and the guard models a single group: the default one,
+  /// which is the only group unless V8 was built with multiple pointer
+  /// compression cages (`v8_enable_multi_cage`). Isolates of other groups are
+  /// created and disposed without it. Snapshot creators always join the
+  /// default group.
+  fn read_only_heap_guarded(group: Option<&IsolateGroup>) -> bool {
+    match group {
+      None => true,
+      Some(group) => {
+        !IsolateGroup::can_create_new_groups()
+          || *group == IsolateGroup::get_default()
+      }
+    }
   }
 
   pub(crate) fn initialize(&mut self, create_param_allocations: Box<dyn Any>) {
@@ -2146,12 +2165,16 @@ impl Isolate {
     // No test case in rusty_v8 show this, but there have been situations in
     // deno where dropping Annex before the states causes a segfault.
     let isolate = self.as_real_ptr();
-    crate::snapshot::read_only_heap_guard::dispose_isolate(
-      isolate,
-      || unsafe {
-        v8__Isolate__Dispose(isolate);
-      },
-    );
+    let dispose = || unsafe {
+      v8__Isolate__Dispose(isolate);
+    };
+    let guarded = !IsolateGroup::can_create_new_groups()
+      || self.get_group() == IsolateGroup::get_default();
+    if guarded {
+      crate::snapshot::read_only_heap_guard::dispose_isolate(isolate, dispose);
+    } else {
+      dispose();
+    }
   }
 
   /// Take a heap snapshot. The callback is invoked one or more times
