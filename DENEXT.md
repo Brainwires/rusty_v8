@@ -735,6 +735,29 @@ attestation (`gh attestation verify <file> -R Brainwires/rusty_v8`).
 
 Patch-level bumps on `branch-heads/15.8` are a `v8` submodule move plus a release (the patches
 apply unchanged within a branch). Chrome Stable 158's next updates take 15.8.62.85 and later, which
-the branch already holds (15.8.62.91 on 2026-12-03). The next major is V8 16.0 (Chrome 160): move
+the branch already holds (15.8.62.91 on 2026-12-03).
+
+**The patch bump is automated, by hand.** `.github/workflows/v8-patch-bump.yml` (dispatch only on
+the line branch, never scheduled) runs `tools/denext_patch_bump.py`, upstream's
+`tools/auto_update_v8.ts` pointed at the pinned branch:
+
+- it moves `v8` to the `v8_tag` input or, by default, the newest tag of
+  `branch-heads/<major>.<minor>`, and exits cleanly when the pin already is that tag (another
+  major/minor, or an older tag, is refused);
+- every other submodule whose pin V8's `DEPS` moves between the two tags moves with it (`tools/win`
+  also moves `release-denext.yml`'s `TOOLS_WIN_REV`);
+- the `denext/patches/v8` and `denext/patches/build` series must still apply, patch by patch;
+- it bumps the crate's `+denext.<n>`, the release workflow's default tag and the README, writes the
+  release notes and a section here listing the merges between the tags with their crbug ids, and
+  opens a pull request into the line branch with the workflow token.
+
+It reports how long a newer tag than the pin has been on the branch: the Deno fork's engine
+staleness gate fails a runtime tag past 14 days, and also once Chrome Stable's V8 major.minor is
+newer than the pin's. After the merge, dispatch `release-denext.yml` with the new tag. Locally,
+`python3 -I tools/denext_patch_bump.py --dry-run` prints the bump without writing anything
+(`--tag x.y.z.w` picks a tag; the fetches go to a temporary directory, never to the submodules);
+`python3 -I tools/denext_patch_bump_test.py` tests its pure parts.
+
+The next major is V8 16.0 (Chrome 160): move
 the submodules to its `DEPS`, re-export the patches (`git format-patch` from a rebased checkout, or
 denoland's next `-lkgr-denoland` series) and follow the binding changes.
