@@ -3,6 +3,21 @@
 This fork builds rusty_v8 for the Brainwires Deno fork (denext's runtime). It exists to ship V8
 security fixes that upstream rusty_v8 has not released yet. It is not published to crates.io.
 
+## `v158.0.0-denext.3`: V8 15.8.62.97
+
+A patch-level move on `branch-heads/15.8`, to its tag of 2026-12-07: the `v8` submodule moves from 15.8.62.91 (`db963f4202`) to 15.8.62.97 (`17a7fd00fa`), by tools/denext_patch_bump.py. The merges between them (6, 6 [M158]):
+
+- `66777daecc6` [M158] [compiler] Turn dead speculative Div/Mod into DeadValue (crbug 593322296, 588793692).
+- `58c0a82c412` [M158] [wasm] Fix 32-bit stack check address wraparound (crbug 592898931, 587037183).
+- `fb7a747f7c7` [M158] [turbofan] Remove unsound ChangeFloat64ToTagged folding (crbug 593321740, 592434809).
+- `8094e2482bb` [M158] [compiler] Preserve control input on lowered closure and array calls (crbug 593676875, 592453632).
+- `6a1a5032cdc` [M158] [maglev] Don't pin exception receiver Phis to the parameter slot (crbug 593678240, 592533078).
+- `8fa23e4763a` [M158] [sandbox] Disallow JS execution in ErrorUtils::MakeGenericError (crbug 592896790, 590962346).
+
+V8's public headers did not change apart from `include/v8-version.h`.
+
+V8's `DEPS` moved no submodule, and the `denext/patches/v8` and `denext/patches/build` series apply unchanged. The crate is `158.0.0+denext.3`.
+
 ## `v158.0.0-denext.2`: TerminateExecution reaches every TurboFan loop
 
 V8 is unchanged (15.8.62.91, `db963f4202`); the crate is `158.0.0+denext.2`. The `denext/patches/v8`
