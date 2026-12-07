@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "v8"
-version = "158.0.0+denext.2"
+version = "158.0.0+denext.3"
 authors = ["the Deno authors"]
 build = "build.rs"
 exclude = [
