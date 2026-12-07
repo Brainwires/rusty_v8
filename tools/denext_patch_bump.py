@@ -16,13 +16,16 @@ moved by hand):
 2. compares V8's DEPS at the pin and the target: every submodule of this
    repository whose DEPS pin moved (`build`, `third_party/icu`, ...) moves
    with it (the `tools/win` pin also moves release-denext.yml's
-   TOOLS_WIN_REV);
+   TOOLS_WIN_REV: a workflow file, which the Actions token may not push, so
+   that bump is refused under Actions and done locally);
 3. checks that the denext/patches/v8 and denext/patches/build series still
    apply to the new `v8` and `build`: each patch in order (`git apply
    --cached` onto a throwaway index of the new tree, so a later patch is
    checked on top of the earlier ones);
-4. bumps the crate's `+denext.<n>` build metadata (Cargo.toml, Cargo.lock),
-   the release workflow's default tag and the README's V8 version, and writes
+4. bumps the crate's `+denext.<n>` build metadata (Cargo.toml, Cargo.lock)
+   and the README's V8 version (not the release workflow's default tag: the
+   release is dispatched with the tag, and a workflow file can't be pushed
+   with the Actions token), and writes
    the release notes and a DENEXT.md section listing the merges between the
    two tags (subjects, with the crbug ids of each commit's Bug:/Fixed: lines);
 5. commits on `denext/v8-<version>`, pushes, and opens (or updates) a pull
@@ -651,12 +654,15 @@ def bump(args, base, now, work):
   old_tag, tag = release_tag(old_crate), release_tag(new_crate)
   notes_path = f"denext/release-notes/{tag}.md"
   tools_win = dict((p, n) for p, _, n in moved).get("tools/win")
+  if tools_win and os.environ.get("GITHUB_ACTIONS") == "true":
+    sys.exit(f"tools/win moves to {tools_win}: release-denext.yml's "
+             "TOOLS_WIN_REV must move with it, and the Actions token can't "
+             "push a workflow file. Run tools/denext_patch_bump.py locally "
+             "(gh authenticated with the workflow scope).")
   edits = {
     "Cargo.toml": bump_cargo_toml(read("Cargo.toml"), old_crate, new_crate),
     "Cargo.lock": bump_cargo_lock(read("Cargo.lock"), old_crate, new_crate),
     "README.md": bump_readme(read("README.md"), new_version),
-    RELEASE_WORKFLOW: bump_release_workflow(read(RELEASE_WORKFLOW), old_tag,
-                                            tag, tools_win),
     notes_path: release_notes(old_version, new_version, new_crate, branch,
                               tag_date, merge_list, header_changes, moved),
     "DENEXT.md": insert_denext_section(
@@ -665,6 +671,13 @@ def bump(args, base, now, work):
                         branch, tag_date, new_crate, merge_list,
                         header_changes, moved)),
   }
+  if tools_win:
+    # The default tag isn't moved by every bump (see 4.): replace the one
+    # the workflow has.
+    wf = read(RELEASE_WORKFLOW)
+    wf_tag = re.search(r"^\s+default: (v\S+-denext\.\d+)$", wf, re.M)
+    edits[RELEASE_WORKFLOW] = bump_release_workflow(
+      wf, wf_tag.group(1) if wf_tag else old_tag, tag, tools_win)
   body = pr_body(tag, old_version, new_version, lag, merge_list,
                  header_changes, moved, notes_path)
   title = f"denext: V8 {new_version} (crate {new_crate})"
