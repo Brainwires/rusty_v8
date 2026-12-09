@@ -3,6 +3,132 @@
 This fork builds rusty_v8 for the Brainwires Deno fork (denext's runtime). It exists to ship V8
 security fixes that upstream rusty_v8 has not released yet. It is not published to crates.io.
 
+## `v159.0.0-denext.1`: V8 15.9.128.65 (Chrome Stable 159)
+
+Branch `v8-15.9-denext`, cut from `v8-15.8-denext` at `v158.0.0-denext.3` (6e05c559). Chrome 159
+became Stable on 2026-12-08, and the Deno fork's release gate wants V8's major.minor to equal
+Chrome Stable's. Upstream rusty_v8 is still on 15.8 (`v158.1.0`), so there is no upstream 15.9
+to merge: this line moves V8 itself, the way the 15.8 line follows Chromium's own repositories.
+V8 is the head of `branch-heads/15.9`: tag **15.9.128.65** (`acc05803fe`, 2026-12-08).
+
+| | `v158.0.0-denext.3` | this line |
+|---|---|---|
+| V8 | 15.8.62.97 (`17a7fd00fa`) | **15.9.128.65** (`acc05803fe`) |
+| `v8` submodule | chromium.googlesource.com/v8/v8 at the tag | the same, at the 15.9 tag |
+| `build` submodule | Chromium at 15.8's DEPS pin (`0c1bea50d7`) | Chromium at 15.9's DEPS pin (`af992619fc`) |
+| embedder patches | `denext/patches`, 5 + 11 | `denext/patches`, 5 + 11, unchanged |
+| crate version | `158.0.0+denext.3` | `159.0.0+denext.1` |
+
+### Source
+
+- **The `v8` submodule** is Chromium's tag 15.9.128.65, which holds 795 commits that 15.8.62.97
+  does not. Between 15.9.128.1 and .65 the branch took 69 merges: [M159] security and stability
+  fixes, and three ports of them to other CPUs. Each of the 96 [M158] merges of `branch-heads/15.8` up to 15.8.62.97 is in 15.9.128.65,
+  as an [M159] merge or from `main` before the cut, so nothing the 15.8 line shipped is lost.
+- **The other submodules** move to the revisions V8 15.9.128.65's `DEPS` pins:
+
+  | submodule | 15.8.62.97 | 15.9.128.65 |
+  |---|---|---|
+  | `build` | `0c1bea50d7` | `af992619fc` |
+  | `buildtools` | `2f41b66d48` | `a9c58ac990` |
+  | `tools/clang` | `cc704f5500` | `2459bbdf70` |
+  | `third_party/icu` | `2a51536dfb` | `b09986242c` |
+  | `third_party/abseil-cpp` | `9a0a43cbad` | `d8ad449532` |
+  | `third_party/jinja2` | `c3027d8849` | `fde3c16799` |
+  | `third_party/libc++/src` | `9ba7713d3a` | `def01bd012` |
+  | `third_party/libc++abi/src` | `440f888525` | `de3f73284c` |
+  | `third_party/llvm-libc/src` | `631cc29c6d` | `885e2a900b` |
+  | `third_party/fast_float/src` | `42f254836e` | `dbeabeeb3e` |
+  | `third_party/partition_alloc` | `566ebad54d` | `cf4e6581d2` |
+  | `third_party/rust` | `12f0fa4c01` | `626d840b83` |
+  | `third_party/boringssl/src` | (new) | `5e1bfb45c3` |
+  | `third_party/nasm` | (new) | `525a09a813` |
+
+  `markupsafe`, `fp16`, `libunwind`, `simdutf`, `highway`, `dragonbox` and `tools/win` do not
+  move. The Rust toolchain and `llvm-libclang` are GCS entries of V8's `DEPS`, which `build.rs`
+  reads from the `v8` submodule, so they follow it; Chromium's clang comes from `tools/clang`'s
+  `update.py`, now `llvmorg-24-init-17044-gc3223914-1` (the same revision `DEPS` names).
+- **BoringSSL.** V8 15.9 hashes with BoringSSL's SHA-256 instead of its own (`16b1ab066ca`,
+  "[utils] Reland 'Use BoringSSL for SHA-256'"; the code cache source hash, `--code-cache-source-hash-sha256`,
+  is the hot caller). `v8_base` depends on `//third_party/boringssl` on every CPU but ppc64,
+  s390x and loong64, unless V8 is built for Node. V8 checks in the GN wrapper
+  (`v8/third_party/boringssl/BUILD.gn`, found through `.gn`'s `secondary_source`), and `DEPS` pins
+  the sources, so `third_party/boringssl/src` is a new submodule
+  (boringssl.googlesource.com). Windows x64 assembles BoringSSL with NASM
+  (`//third_party/nasm/nasm_assemble.gni`), so `third_party/nasm` (chromium/deps/nasm) is one too;
+  other targets use BoringSSL's GNU assembly through clang. The static library therefore carries
+  BoringSSL's objects under their own, unprefixed C names (`SHA256`, `OPENSSL_*`, ...); a final link
+  pulls in only those V8 reaches.
+- **The public headers** changed between 15.8.62.97 and 15.9.128.65 as listed under
+  [API changes](#api-changes-for-embedders-from-v1580-denext3) below.
+
+### The 15.8 line's patches
+
+All carried over:
+
+- `denext/patches/v8` (5) and `denext/patches/build` (11) apply to the new pins unchanged
+  (`tools/denext_patches.py`, then `--check`). None is upstream yet:
+  - `0001` (googletest visibility), `0002` (Apple Silicon `mprotect`), `0003`
+    (`V8_TLS_USED_IN_LIBRARY` in `internal_config`): V8's lines are unchanged.
+  - `0004` "Mark NegateF16 [[maybe_unused]]" (the RISC-V simulator only): V8's line is unchanged.
+  - `0005` (Turboshaft loop stack-check elision, denoland/rusty_v8#2088): no commit between
+    15.8.62.97 and 15.9.128.65 touches `loop-unrolling-reducer.{h,cc}` or `graph.h`; the bug is
+    still in 15.9.
+  - The 11 build patches: `build` moved 162 commits; none of them changes a line the series
+    touches. "Keep Windows SDK 10.0.26100 for GitHub runners" still sets `SDK_VERSION` and
+    `NTDDI_VERSION` (15.9's pin still asks for 10.0.28000).
+- The binding's 15.8 line changes (out-of-range embedder data reads as null, the read-only heap
+  guard, `CLANG_PATH` from `LIBCLANG_PATH`) and `build.rs`'s
+  `v8_disallow_js_in_api_interrupts_is_checked=false`: V8 15.9 still defaults that check to on
+  except for Node, and its checked embedder-data getter still aborts past the context's data.
+
+### Build pins
+
+- **Windows SDK** stays at 10.0.26100 (the build patch above); `release-denext.yml` installs no SDK.
+- **tools/win** does not move (`d72db9e304`), so `TOOLS_WIN_REV` stays.
+- **libclang** stays at 23.1.4 on every host, pinned as before. 15.9's libc++ (`def01bd012`) is
+  untested with it until the release workflow runs bindgen.
+- **`release-denext.yml`**'s default tag is `v159.0.0-denext.1`; its checkout is `submodules:
+  recursive`, so the two new submodules come with it.
+
+### API changes for embedders (from `v158.0.0-denext.3`)
+
+The Rust API does not change. The binding follows V8 15.9:
+
+- **Removed in V8, adapted in the binding:** `FunctionCallbackInfo::Data()` and
+  `PropertyCallbackInfo::Data()` (the binding reads `DataV2()` and casts to `Value`; it only ever
+  stores values, `undefined` when none, so `FunctionCallbackArguments::data` and
+  `PropertyCallbackArguments::data` return what they did); the
+  `IndexedProperty{Getter,Query,Deleter,Descriptor}CallbackV2` aliases (the same types without
+  `V2`); `FastApiCallbackOptions::data`, now the private `data_` behind `DataV2()`, with the
+  same layout, so `fast_api::FastApiCallbackOptions { isolate, data }` still mirrors it (a
+  `static_assert` on its size guards that). Also removed, not bound here: the
+  `AccessorNameSetterCallback`, `NamedPropertySetterCallback` and `NamedPropertyDefinerCallback`
+  aliases taking `PropertyCallbackInfo<void>`, `api_internal::GetFunctionTemplateData`, and
+  `CpuProfilingOptions`' sample context extractor (now `CpuProfiler::SetSampleContextExtractor`).
+- **Deprecated (`V8_DEPRECATED`, removal next):** `ArrayBufferView::Buffer()` and
+  `WasmMemoryObject::Buffer()`, which V8 implements as `GetBuffer().UnsafeAs<ArrayBuffer>()`; the
+  binding now calls exactly that. Still called, because their replacements behave differently:
+  `Context::SetEmbedderData` / `SetAlignedPointerInEmbedderData` (the `V3` / `V2` replacements
+  never grow the context's embedder data array; these do) and `RegExp::Exec` (`ExecV2` returns a
+  `Value`, `null` for no match, where `RegExp::exec` returns `Option<Local<Object>>`). V8 16.0
+  needs a decision on each.
+- **Behaviour:** external strings now keep their resource in a cppgc wrapper, which the inline
+  `String::GetExternalStringResource*` read through `Isolate::GetCurrent()` (the sandbox-only
+  isolate lookup before); with `v8_enable_pointer_compression`, external pointers always go
+  through the external pointer table, not only with the sandbox. Neither changes the Rust API.
+- **Additions not bound:** `Map::Get(key, &found)` (no JavaScript, no context),
+  `V8::SetCrashKeyCallbacks`, `Object::{Get,Set}PointerFromInternalField` for cppgc objects,
+  `V8StackTrace::isTopScriptOpaque`, `Isolate::kExtendingNonExtensibleWithPrivateProxyTrap`, and
+  `V8_DISABLE_PRESERVE_MOST`.
+
+### Not verified here
+
+Nothing was built: the release workflow builds V8 from source and runs the test suite on the six
+targets. What it proves first: BoringSSL and NASM build under rusty_v8's `gn` setup (Windows x64
+runs NASM as a host tool), bindgen with libclang 23 parses 15.9's headers and libc++, and the Deno
+fork links `librusty_v8` with BoringSSL's symbols beside its own crypto crates.
+
 ## `v158.0.0-denext.3`: V8 15.8.62.97
 
 A patch-level move on `branch-heads/15.8`, to its tag of 2026-12-07: the `v8` submodule moves from 15.8.62.91 (`db963f4202`) to 15.8.62.97 (`17a7fd00fa`), by tools/denext_patch_bump.py. The merges between them (6, 6 [M158]):
@@ -748,9 +874,8 @@ attestation (`gh attestation verify <file> -R Brainwires/rusty_v8`).
 
 ## Next
 
-Patch-level bumps on `branch-heads/15.8` are a `v8` submodule move plus a release (the patches
-apply unchanged within a branch). Chrome Stable 158's next updates take 15.8.62.85 and later, which
-the branch already holds (15.8.62.91 on 2026-12-03).
+Patch-level bumps on `branch-heads/15.9` are a `v8` submodule move plus a release (the patches
+apply unchanged within a branch). 15.9.128.65 is the branch's head on 2026-12-08.
 
 **The patch bump is automated, by hand.** `.github/workflows/v8-patch-bump.yml` (dispatch only on
 the line branch, never scheduled) runs `tools/denext_patch_bump.py`, upstream's
@@ -773,6 +898,10 @@ newer than the pin's. After the merge, dispatch `release-denext.yml` with the ne
 (`--tag x.y.z.w` picks a tag; the fetches go to a temporary directory, never to the submodules);
 `python3 -I tools/denext_patch_bump_test.py` tests its pure parts.
 
-The next major is V8 16.0 (Chrome 160): move
-the submodules to its `DEPS`, re-export the patches (`git format-patch` from a rebased checkout, or
-denoland's next `-lkgr-denoland` series) and follow the binding changes.
+The next major is V8 16.0 (Chrome 160): move the submodules to its `DEPS` (as for
+[15.9](#v1590-denext1-v8-159128650-chrome-stable-159), new `DEPS` entries V8's GN files reach
+become submodules), re-apply or re-export the patches (`git format-patch` from a rebased checkout,
+or denoland's next `-lkgr-denoland` series) and follow the binding changes. 16.0 is expected to
+remove the APIs 15.9 deprecated that the binding still calls (`Context::SetEmbedderData`,
+`Context::SetAlignedPointerInEmbedderData`, `RegExp::Exec`), whose replacements behave
+differently; see the 15.9 section.
