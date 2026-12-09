@@ -2361,14 +2361,16 @@ void v8__BigInt__ToWordsArray(const v8::BigInt& self, int* sign_bit,
 
 // Buffer() is deprecated since V8 15.9; it is GetBuffer() cast unchecked to
 // ArrayBuffer (a SharedArrayBuffer included), which is what this keeps.
+// Local::UnsafeAs, which V8's own Buffer() uses, is private from 15.9, so the
+// same unchecked cast is made on the pointer.
 const v8::ArrayBuffer* v8__ArrayBufferView__Buffer(
     const v8::ArrayBufferView& self) {
-  return local_to_ptr(
-      ptr_to_local(&self)->GetBuffer().UnsafeAs<v8::ArrayBuffer>());
+  return reinterpret_cast<const v8::ArrayBuffer*>(
+      local_to_ptr(ptr_to_local(&self)->GetBuffer()));
 }
 
 const void* v8__ArrayBufferView__Buffer__Data(const v8::ArrayBufferView& self) {
-  return ptr_to_local(&self)->GetBuffer().UnsafeAs<v8::ArrayBuffer>()->Data();
+  return ptr_to_local(&self)->GetBuffer()->Data();
 }
 
 size_t v8__ArrayBufferView__ByteLength(const v8::ArrayBufferView& self) {
@@ -4503,8 +4505,8 @@ bool v8__ModuleCachingInterface__SetCachedCompiledModuleBytes(
 // Buffer() is deprecated since V8 15.9; see v8__ArrayBufferView__Buffer.
 const v8::ArrayBuffer* v8__WasmMemoryObject__Buffer(
     const v8::WasmMemoryObject& self) {
-  return local_to_ptr(
-      ptr_to_local(&self)->GetBuffer().UnsafeAs<v8::ArrayBuffer>());
+  return reinterpret_cast<const v8::ArrayBuffer*>(
+      local_to_ptr(ptr_to_local(&self)->GetBuffer()));
 }
 
 using HeapSnapshotCallback = bool (*)(void*, const char*, size_t);
