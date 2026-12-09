@@ -55,6 +55,12 @@
 [submodule "third_party/rust"]
 	path = third_party/rust
 	url = https://chromium.googlesource.com/chromium/src/third_party/rust
+[submodule "third_party/boringssl/src"]
+	path = third_party/boringssl/src
+	url = https://boringssl.googlesource.com/boringssl.git
+[submodule "third_party/nasm"]
+	path = third_party/nasm
+	url = https://chromium.googlesource.com/chromium/deps/nasm.git
 [submodule "tools/win"]
 	path = tools/win
 	url = https://chromium.googlesource.com/chromium/src/tools/win
