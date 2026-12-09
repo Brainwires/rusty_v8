@@ -481,7 +481,7 @@ fn build_v8(is_asan: bool) {
     env::var("CARGO_FEATURE_V8_ENABLE_V8_CHECKS").is_ok()
   ));
 
-  // V8 15.6 and 15.8 run API interrupt callbacks (Isolate::RequestInterrupt)
+  // V8 15.6 to 15.9 run API interrupt callbacks (Isolate::RequestInterrupt)
   // under DisallowJavascriptExecution unless this is off, and abort the
   // process if one runs JavaScript. Embedders dispatch inspector messages from
   // interrupts (Deno's inspector does), so turn the check off, as V8 does for
