@@ -644,9 +644,13 @@
     "misc": {
       "excludelist": [
         "currencyNumericCodes",
+        "genderList",
+        "icustd",
+        "icuver",
         "windowsZones"
       ]
     },
+    "zone_supplemental": { "filterType": "exclude" },
     "rbnf_tree": {
       "includelist": [
 // Needed by "y=jpanyear" in locales/ja.txt for calendar="japanese"
@@ -753,8 +757,6 @@
       "includelist": [
 // Need to explicitly add "root"
 	"root",
-// Need to explicitly add "tzdbNames"
-	"tzdbNames",
 
         "am",
         "ar",
@@ -2251,6 +2253,20 @@
       ],
       "files": {
         "includelist": [
+          "metadata"
+        ]
+      },
+      "rules": [
+        "-/alias/usage",
+        "-/defaultContent"
+      ]
+    },
+    {
+      "categories": [
+        "misc"
+      ],
+      "files": {
+        "includelist": [
           "supplementalData"
 	]
       },
@@ -2260,12 +2276,28 @@
         "+/calendarPreferenceData",
         "+/cldrVersion",
         "+/codeMappings",
-        "+/idValidity",
+        "+/idValidity/region",
         "+/measurementData",
         "+/territoryContainment",
         "+/timeData",
         "+/weekData",
         "+/weekData%variant"
+      ]
+    },
+    {
+      "categories": [
+        "misc"
+      ],
+      "files": {
+        "includelist": [
+          "units"
+        ]
+      },
+      "rules": [
+        "-/unitConstants",
+        "-/unitIdComponents",
+        "-/unitPreferenceData",
+        "-/unitPrefixes"
       ]
     },
 // Remove all the Version

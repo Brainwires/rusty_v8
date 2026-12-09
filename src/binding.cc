@@ -107,6 +107,12 @@ static_assert(sizeof(v8::SnapshotCreator) == sizeof(size_t) * 1,
 static_assert(sizeof(v8::CFunction) == sizeof(size_t) * 2,
               "CFunction size mismatch");
 
+// src/fast_api.rs mirrors FastApiCallbackOptions as { isolate, data }. Since
+// V8 15.9 `data` is the private `data_` (read through DataV2()); the layout is
+// unchanged.
+static_assert(sizeof(v8::FastApiCallbackOptions) == sizeof(size_t) * 2,
+              "FastApiCallbackOptions size mismatch");
+
 static_assert(sizeof(three_pointers_t) == sizeof(v8_inspector::StringView),
               "StringView size mismatch");
 
@@ -1745,13 +1751,13 @@ void v8__ObjectTemplate__SetNamedPropertyHandler(
 }
 
 void v8__ObjectTemplate__SetIndexedPropertyHandler(
-    const v8::ObjectTemplate& self, v8::IndexedPropertyGetterCallbackV2 getter,
+    const v8::ObjectTemplate& self, v8::IndexedPropertyGetterCallback getter,
     v8::IndexedPropertySetterCallback setter,
-    v8::IndexedPropertyQueryCallbackV2 query,
-    v8::IndexedPropertyDeleterCallbackV2 deleter,
+    v8::IndexedPropertyQueryCallback query,
+    v8::IndexedPropertyDeleterCallback deleter,
     v8::IndexedPropertyEnumeratorCallback enumerator,
     v8::IndexedPropertyDefinerCallback definer,
-    v8::IndexedPropertyDescriptorCallbackV2 descriptor,
+    v8::IndexedPropertyDescriptorCallback descriptor,
     const v8::Value* data_or_null, v8::PropertyHandlerFlags flags) {
   ptr_to_local(&self)->SetHandler(v8::IndexedPropertyHandlerConfiguration(
       getter, setter, query, deleter, enumerator, definer, descriptor,
@@ -2353,13 +2359,16 @@ void v8__BigInt__ToWordsArray(const v8::BigInt& self, int* sign_bit,
   ptr_to_local(&self)->ToWordsArray(sign_bit, word_count, words);
 }
 
+// Buffer() is deprecated since V8 15.9; it is GetBuffer() cast unchecked to
+// ArrayBuffer (a SharedArrayBuffer included), which is what this keeps.
 const v8::ArrayBuffer* v8__ArrayBufferView__Buffer(
     const v8::ArrayBufferView& self) {
-  return local_to_ptr(ptr_to_local(&self)->Buffer());
+  return local_to_ptr(
+      ptr_to_local(&self)->GetBuffer().UnsafeAs<v8::ArrayBuffer>());
 }
 
 const void* v8__ArrayBufferView__Buffer__Data(const v8::ArrayBufferView& self) {
-  return ptr_to_local(&self)->Buffer()->Data();
+  return ptr_to_local(&self)->GetBuffer().UnsafeAs<v8::ArrayBuffer>()->Data();
 }
 
 size_t v8__ArrayBufferView__ByteLength(const v8::ArrayBufferView& self) {
@@ -2555,7 +2564,7 @@ void* v8__Context__GetAlignedPointerFromEmbedderData(
     const v8::Context& self, int index, v8::EmbedderDataTypeTag tag) {
   // denext: a slot past the context's embedder data reads as unset. V8 15.2's
   // inline untagged getter read such a slot without a bounds check; the
-  // checked getter V8 15.6 and 15.8 leave aborts the process ("Index too
+  // checked getter V8 15.6 to 15.9 leave aborts the process ("Index too
   // large") instead.
   auto context = ptr_to_local(&self);
   if (index < 0 || static_cast<uint32_t>(index) >=
@@ -2975,14 +2984,17 @@ function_callback_info_parts_t v8__FunctionCallbackInfo__GetParts(
   return {
       self.GetIsolate(),
       *reinterpret_cast<void**>(&rv),
-      local_to_ptr(self.Data()),
+      local_to_ptr(self.DataV2().As<v8::Value>()),
       self.Length(),
   };
 }
 
+// V8 15.9 removed Data(); DataV2() returns the same object as Local<Data>.
+// The binding only ever passes values as callback data (undefined when none),
+// so it is a Value.
 const v8::Value* v8__FunctionCallbackInfo__Data(
     const v8::FunctionCallbackInfo<v8::Value>& self) {
-  return local_to_ptr(self.Data());
+  return local_to_ptr(self.DataV2().As<v8::Value>());
 }
 
 const v8::Value* v8__FunctionCallbackInfo__NewTarget(
@@ -3021,9 +3033,10 @@ v8::Isolate* v8__PropertyCallbackInfo__GetIsolate(
   return self.GetIsolate();
 }
 
+// See v8__FunctionCallbackInfo__Data.
 const v8::Value* v8__PropertyCallbackInfo__Data(
     const v8::PropertyCallbackInfo<v8::Value>& self) {
-  return local_to_ptr(self.Data());
+  return local_to_ptr(self.DataV2().As<v8::Value>());
 }
 
 const v8::Object* v8__PropertyCallbackInfo__Holder(
@@ -4487,9 +4500,11 @@ bool v8__ModuleCachingInterface__SetCachedCompiledModuleBytes(
   return self.SetCachedCompiledModuleBytes(bytes_span);
 }
 
+// Buffer() is deprecated since V8 15.9; see v8__ArrayBufferView__Buffer.
 const v8::ArrayBuffer* v8__WasmMemoryObject__Buffer(
     const v8::WasmMemoryObject& self) {
-  return local_to_ptr(ptr_to_local(&self)->Buffer());
+  return local_to_ptr(
+      ptr_to_local(&self)->GetBuffer().UnsafeAs<v8::ArrayBuffer>());
 }
 
 using HeapSnapshotCallback = bool (*)(void*, const char*, size_t);
