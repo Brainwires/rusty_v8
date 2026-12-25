@@ -3,6 +3,24 @@
 This fork builds rusty_v8 for the Brainwires Deno fork (denext's runtime). It exists to ship V8
 security fixes that upstream rusty_v8 has not released yet. It is not published to crates.io.
 
+## `v159.0.0-denext.2`: V8 15.9.128.74
+
+A patch-level move on `branch-heads/15.9`, to its tag of 2026-12-23: the `v8` submodule moves from 15.9.128.65 (`acc05803fe`) to 15.9.128.74 (`765016e569`), by tools/denext_patch_bump.py. The merges between them (9, 8 [M159]):
+
+- `91794db5d5a` [M159] [wasm][turbofan] Bake in WasmInternalFunction target and implicit_arg (crbug 593678105, 591991751).
+- `f6588ace60f` [M159] [compiler] Address pushed gap-resolver temp slots via SP (crbug 593677044, 592265138).
+- `87cf1eea3cc` [M159] [loong64][compiler] Fix mixed-width FP move cycle resolution (crbug 595033791, 590922486).
+- `eda7317d7cf` [M159] [turboshaft] Track emitted control in GraphBuilder (crbug 593677347, 592581501).
+- `5772ca4fde4` [M159] [lookup] Don't skip regular properties when processing non-masking interceptors (crbug 593677468, 589215591).
+- `efb22e7c8c3` Merged: [loong64][mips64][osr] Recheck the deoptimization mark in the OSR builtin.
+- `e6e67e8ebae` [M159] [execution] Disallow side effects in restricted interrupt handlers (crbug 594604401, 589412816).
+- `b3bd51f93f7` [M159] [turbolev] Remove inner loop body values from outer backedge KNAs (crbug 595016904, 589666176).
+- `0d6ce3d9965` [M159] [maglev] Preserve per-edge phi input types in KNA processor (crbug 599822470, 589701326).
+
+V8's public headers did not change apart from `include/v8-version.h`.
+
+V8's `DEPS` moved no submodule, and the `denext/patches/v8` and `denext/patches/build` series apply unchanged. The crate is `159.0.0+denext.2`.
+
 ## `v159.0.0-denext.1`: V8 15.9.128.65 (Chrome Stable 159)
 
 Branch `v8-15.9-denext`, cut from `v8-15.8-denext` at `v158.0.0-denext.3` (6e05c559). Chrome 159
